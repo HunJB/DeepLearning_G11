@@ -1,10 +1,12 @@
-"""시선·자세 통합 확인 (1순위 카메라 + 2 얼굴 + 5 기준 등록 + 3 시선 + 4 자세)
+"""시선·자세 통합 확인 (1순위 카메라 + 2 얼굴 + 5 기준 등록 + 3 시선 + 4 자세 + 6 오탐 막기)
 
 흐름
   1. SPACE를 누르면 기준 자세를 등록한다(REGISTER_S초). 바른 자세로 앉아 카메라를 본다.
   2. 등록이 끝나면 프레임마다 시선(robot/down/away)과 자세(slouch/tilt)를 판정해 화면에 보여 준다.
+     그 아래 EVENT 줄은 오탐 막기(events.py)를 거친 이벤트다. 시작·끝은 콘솔에도 찍는다.
   3. 등록 직후 CHECK_S초 동안은 "바른 자세 유지 확인" 구간이다. 이 동안 바른 자세로 카메라를 보고 있으면
-     잘못된 판정이 나온 프레임 수를 센다(5순위 완료 기준: 등록 직후 바른 자세 30초 동안 잘못된 판정 0회).
+     잘못된 판정이 나온 프레임 수와 이벤트 수를 센다
+     (5순위 완료 기준: 등록 직후 바른 자세 30초 동안 잘못된 판정 0회 / 6순위: 바른 자세에서 이벤트 2분에 1회 이하).
 키: SPACE 기준 등록(다시 등록), q 끝
 영상·사진은 저장하지 않는다(F10).
 """
@@ -12,6 +14,7 @@ import cv2
 
 from baseline import REGISTER_S, BaselineRecorder
 from camera import Camera
+from events import EventMonitor
 from face_tracker import FaceTracker
 from gaze import ROBOT, GazeJudge
 from pose_tracker import L_EAR, L_SHOULDER, R_EAR, R_SHOULDER, PoseTracker
@@ -30,9 +33,9 @@ def main():
     cam = Camera()
     faces, poses = FaceTracker(), PoseTracker()
     recorder = None       # 등록 중이면 BaselineRecorder
-    base = gaze = None    # 등록이 끝나면 채워진다
+    base = gaze = monitor = None  # 등록이 끝나면 채워진다
     check_until = None
-    check_frames = check_bad = 0
+    check_frames = check_bad = check_events = 0
     message = "Press SPACE: sit straight, look at camera"
     t0 = prev = None
     try:
@@ -67,10 +70,10 @@ def main():
                     if new_base is None:
                         message = "Registration failed (see console). Press SPACE to retry"
                     else:
-                        base, gaze = new_base, GazeJudge(new_base)
+                        base, gaze, monitor = new_base, GazeJudge(new_base), EventMonitor(new_base)
                         print(f"기준: 숙임 {base.pitch:+.1f}도, 돌림 {base.yaw:+.1f}도, "
                               f"어깨 {base.shoulder_tilt:+.1f}도, 귀-어깨 {base.neck_ratio:.3f}")
-                        check_until, check_frames, check_bad = t + CHECK_S, 0, 0
+                        check_until, check_frames, check_bad, check_events = t + CHECK_S, 0, 0, 0
                         message = ""
 
             if base is not None and recorder is None:
@@ -89,14 +92,23 @@ def main():
                 else:
                     lines.append(("posture: body not visible", YELLOW))
 
+                happened = monitor.update(face, p, t)
+                for e in happened:
+                    print(e)
+                active = monitor.active()
+                lines.append((f"EVENT {', '.join(active) if active else '-'}", RED if active else GREEN))
+
                 if check_until is not None:
                     if t < check_until:
                         if face is not None and p is not None:  # 판정한 프레임만 센다
                             check_frames += 1
                             check_bad += (g != ROBOT) or p.slouch or p.tilt
-                        lines.append((f"CHECK {check_until - t:4.1f}s left  bad {check_bad}/{check_frames}", YELLOW))
+                        check_events += sum(e["phase"] == "start" for e in happened)
+                        lines.append((f"CHECK {check_until - t:4.1f}s left  bad frames {check_bad}/{check_frames}"
+                                      f"  events {check_events}", YELLOW))
                     else:
-                        print(f"등록 직후 {CHECK_S:.0f}초 확인: 판정 {check_frames}프레임 중 잘못된 판정 {check_bad}프레임")
+                        print(f"등록 직후 {CHECK_S:.0f}초 확인: 판정 {check_frames}프레임 중 잘못된 판정 {check_bad}프레임, "
+                              f"이벤트 {check_events}개")
                         check_until = None
 
             if message:
@@ -117,6 +129,7 @@ def main():
         cv2.destroyAllWindows()
     if gaze is not None:
         print(gaze.summary())
+        print("이벤트:", monitor.events)
 
 
 if __name__ == "__main__":
