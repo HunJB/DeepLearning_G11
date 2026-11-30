@@ -1,0 +1,123 @@
+"""시선·자세 통합 확인 (1순위 카메라 + 2 얼굴 + 5 기준 등록 + 3 시선 + 4 자세)
+
+흐름
+  1. SPACE를 누르면 기준 자세를 등록한다(REGISTER_S초). 바른 자세로 앉아 카메라를 본다.
+  2. 등록이 끝나면 프레임마다 시선(robot/down/away)과 자세(slouch/tilt)를 판정해 화면에 보여 준다.
+  3. 등록 직후 CHECK_S초 동안은 "바른 자세 유지 확인" 구간이다. 이 동안 바른 자세로 카메라를 보고 있으면
+     잘못된 판정이 나온 프레임 수를 센다(5순위 완료 기준: 등록 직후 바른 자세 30초 동안 잘못된 판정 0회).
+키: SPACE 기준 등록(다시 등록), q 끝
+영상·사진은 저장하지 않는다(F10).
+"""
+import cv2
+
+from baseline import REGISTER_S, BaselineRecorder
+from camera import Camera
+from face_tracker import FaceTracker
+from gaze import ROBOT, GazeJudge
+from pose_tracker import L_EAR, L_SHOULDER, R_EAR, R_SHOULDER, PoseTracker
+from posture import classify
+
+CHECK_S = 30.0
+RED, GREEN, YELLOW = (0, 0, 255), (0, 200, 0), (0, 200, 255)
+
+
+def put_lines(frame, lines):
+    for k, (text, color) in enumerate(lines):
+        cv2.putText(frame, text, (10, 30 + 28 * k), cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2)
+
+
+def main():
+    cam = Camera()
+    faces, poses = FaceTracker(), PoseTracker()
+    recorder = None       # 등록 중이면 BaselineRecorder
+    base = gaze = None    # 등록이 끝나면 채워진다
+    check_until = None
+    check_frames = check_bad = 0
+    message = "Press SPACE: sit straight, look at camera"
+    t0 = prev = None
+    try:
+        while True:
+            got = cam.read()
+            if got is None:
+                break
+            frame, t_cam = got
+            if t0 is None:
+                t0 = t_cam
+            t = t_cam - t0
+            face = faces.detect(frame, t * 1000)
+            pose = poses.detect(frame, t * 1000)
+            fps = 0.0 if prev is None else 1.0 / max(t - prev, 1e-6)
+            prev = t
+
+            if pose is not None:
+                for i in (L_EAR, R_EAR, L_SHOULDER, R_SHOULDER):
+                    cv2.circle(frame, tuple(pose.landmarks[i].astype(int)), 5, GREEN, -1)
+                cv2.line(frame, tuple(pose.landmarks[L_SHOULDER].astype(int)),
+                         tuple(pose.landmarks[R_SHOULDER].astype(int)), GREEN, 2)
+
+            lines = []
+            if recorder is not None:
+                done = recorder.update(face, pose, t)
+                if done is None:
+                    lines.append((f"REGISTERING... {recorder.remaining(t):.1f}s  hold still", YELLOW))
+                else:
+                    new_base, text = done
+                    print(text)
+                    recorder = None
+                    if new_base is None:
+                        message = "Registration failed (see console). Press SPACE to retry"
+                    else:
+                        base, gaze = new_base, GazeJudge(new_base)
+                        print(f"기준: 숙임 {base.pitch:+.1f}도, 돌림 {base.yaw:+.1f}도, "
+                              f"어깨 {base.shoulder_tilt:+.1f}도, 귀-어깨 {base.neck_ratio:.3f}")
+                        check_until, check_frames, check_bad = t + CHECK_S, 0, 0
+                        message = ""
+
+            if base is not None and recorder is None:
+                g = gaze.update(face, t)
+                p = classify(pose, base)
+                if face is not None:
+                    lines.append((f"gaze {g}  d_pitch {face.pitch - base.pitch:+5.1f}  d_yaw {face.yaw - base.yaw:+5.1f}",
+                                  GREEN if g == ROBOT else RED))
+                else:
+                    lines.append(("gaze: no face", YELLOW))
+                if p is not None:
+                    lines.append((f"slouch {'YES' if p.slouch else 'no '}  drop {p.slouch_drop * 100:+5.1f}%",
+                                  RED if p.slouch else GREEN))
+                    lines.append((f"tilt   {'YES' if p.tilt else 'no '}  delta {p.tilt_delta:+5.1f} deg",
+                                  RED if p.tilt else GREEN))
+                else:
+                    lines.append(("posture: body not visible", YELLOW))
+
+                if check_until is not None:
+                    if t < check_until:
+                        if face is not None and p is not None:  # 판정한 프레임만 센다
+                            check_frames += 1
+                            check_bad += (g != ROBOT) or p.slouch or p.tilt
+                        lines.append((f"CHECK {check_until - t:4.1f}s left  bad {check_bad}/{check_frames}", YELLOW))
+                    else:
+                        print(f"등록 직후 {CHECK_S:.0f}초 확인: 판정 {check_frames}프레임 중 잘못된 판정 {check_bad}프레임")
+                        check_until = None
+
+            if message:
+                lines.append((message, YELLOW))
+            lines.append((f"fps {fps:4.1f}   SPACE: register  q: quit", (255, 255, 255)))
+            put_lines(frame, lines)
+
+            cv2.imshow("demo", frame)
+            key = cv2.waitKey(1) & 0xFF
+            if key == ord(" "):
+                recorder, check_until, message = BaselineRecorder(REGISTER_S), None, ""
+            elif key == ord("q"):
+                break
+    finally:
+        cam.close()
+        faces.close()
+        poses.close()
+        cv2.destroyAllWindows()
+    if gaze is not None:
+        print(gaze.summary())
+
+
+if __name__ == "__main__":
+    main()

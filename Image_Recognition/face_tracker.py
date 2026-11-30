@@ -4,13 +4,12 @@ MediaPipe Face Landmarker로 얼굴 특징점 478개와 얼굴 변환 행렬을 
 그 행렬에서 숙임(pitch)·좌우 돌림(yaw)·기울임(roll) 각도를 구한다.
 여러 명이 보이면 가장 큰 얼굴을 사용자로 고른다.
 
-카메라 입력(1단계)이 아직 없어서, 이 파일을 직접 실행하면 노트북 웹캠으로 확인한다.
+이 파일을 직접 실행하면 노트북 웹캠(1순위, camera.py)으로 확인한다.
 영상·사진은 저장하지 않는다(F10).
 
 모델 파일: models/face_landmarker.task
 """
 import math
-import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -18,6 +17,8 @@ import cv2
 import mediapipe as mp
 import numpy as np
 from mediapipe.tasks.python import BaseOptions, vision
+
+from camera import Camera
 
 MODEL_PATH = Path(__file__).parent / "models" / "face_landmarker.task"
 LEFT_IRIS, RIGHT_IRIS = 468, 473  # 홍채 중심
@@ -78,19 +79,17 @@ class FaceTracker:
 
 
 def main():
-    cap = cv2.VideoCapture(0)  # 임시 입력: 노트북 웹캠. 1단계(로봇 카메라)가 되면 바꾼다
-    if not cap.isOpened():
-        raise SystemExit("웹캠을 열 수 없습니다.")
+    cam = Camera()
     tracker = FaceTracker()
-    t0 = prev = time.monotonic()
+    prev = None
     try:
         while True:
-            ok, frame = cap.read()
-            if not ok:
+            got = cam.read()
+            if got is None:
                 break
-            now = time.monotonic()
-            face = tracker.detect(frame, (now - t0) * 1000)
-            fps = 1.0 / max(now - prev, 1e-6)
+            frame, now = got
+            face = tracker.detect(frame, now * 1000)
+            fps = 0.0 if prev is None else 1.0 / max(now - prev, 1e-6)
             prev = now
 
             if face is None:
@@ -112,7 +111,7 @@ def main():
             if cv2.waitKey(1) & 0xFF == ord("q"):
                 break
     finally:
-        cap.release()
+        cam.close()
         tracker.close()
         cv2.destroyAllWindows()
 
