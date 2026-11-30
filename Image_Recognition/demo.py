@@ -7,8 +7,10 @@
   3. 등록 직후 CHECK_S초 동안은 "바른 자세 유지 확인" 구간이다. 이 동안 바른 자세로 카메라를 보고 있으면
      잘못된 판정이 나온 프레임 수와 이벤트 수를 센다
      (5순위 완료 기준: 등록 직후 바른 자세 30초 동안 잘못된 판정 0회 / 6순위: 바른 자세에서 이벤트 2분에 1회 이하).
+  4. q로 끝내거나 SPACE로 다시 등록하면 그때까지를 발표 하나로 보고 요약을 만든다(report.py).
+     sessions/ 폴더에 이벤트(JSONL)와 요약(JSON)을 쓰고, LLM에 넘길 문장을 콘솔에 찍는다.
 키: SPACE 기준 등록(다시 등록), q 끝
-영상·사진은 저장하지 않는다(F10).
+영상·사진은 저장하지 않는다(F10). sessions/에는 숫자만 남는다.
 """
 import cv2
 
@@ -19,6 +21,7 @@ from face_tracker import FaceTracker
 from gaze import ROBOT, GazeJudge
 from pose_tracker import L_EAR, L_SHOULDER, R_EAR, R_SHOULDER, PoseTracker
 from posture import classify
+from report import SessionReport
 
 CHECK_S = 30.0
 RED, GREEN, YELLOW = (0, 0, 255), (0, 200, 0), (0, 200, 255)
@@ -29,11 +32,20 @@ def put_lines(frame, lines):
         cv2.putText(frame, text, (10, 30 + 28 * k), cv2.FONT_HERSHEY_SIMPLEX, 0.7, color, 2)
 
 
+def end_session(report, monitor, gaze, s):
+    """발표 하나를 끝내고 요약을 파일로 쓴다(7순위)."""
+    summary = report.finish(monitor, gaze, s)
+    print("\n=== 발표 후 요약(LLM에 넘길 문장) ===")
+    print(summary["llm_text"])
+    print(f"이벤트: {report.events_path}\n요약:   {report.summary_path}\n")
+
+
 def main():
     cam = Camera()
     faces, poses = FaceTracker(), PoseTracker()
     recorder = None       # 등록 중이면 BaselineRecorder
-    base = gaze = monitor = None  # 등록이 끝나면 채워진다
+    base = gaze = monitor = report = None  # 등록이 끝나면 채워진다
+    t_start = s = None    # 발표 시작 시각(등록이 끝난 순간), 발표 시작부터의 초
     check_until = None
     check_frames = check_bad = check_events = 0
     message = "Press SPACE: sit straight, look at camera"
@@ -71,13 +83,15 @@ def main():
                         message = "Registration failed (see console). Press SPACE to retry"
                     else:
                         base, gaze, monitor = new_base, GazeJudge(new_base), EventMonitor(new_base)
+                        report, t_start = SessionReport(new_base), t
                         print(f"기준: 숙임 {base.pitch:+.1f}도, 돌림 {base.yaw:+.1f}도, "
                               f"어깨 {base.shoulder_tilt:+.1f}도, 귀-어깨 {base.neck_ratio:.3f}")
                         check_until, check_frames, check_bad, check_events = t + CHECK_S, 0, 0, 0
                         message = ""
 
             if base is not None and recorder is None:
-                g = gaze.update(face, t)
+                s = t - t_start
+                g = gaze.update(face, s)
                 p = classify(pose, base)
                 if face is not None:
                     lines.append((f"gaze {g}  d_pitch {face.pitch - base.pitch:+5.1f}  d_yaw {face.yaw - base.yaw:+5.1f}",
@@ -92,7 +106,8 @@ def main():
                 else:
                     lines.append(("posture: body not visible", YELLOW))
 
-                happened = monitor.update(face, p, t)
+                happened = monitor.update(face, p, s)
+                report.update(p, happened, s)
                 for e in happened:
                     print(e)
                 active = monitor.active()
@@ -119,6 +134,9 @@ def main():
             cv2.imshow("demo", frame)
             key = cv2.waitKey(1) & 0xFF
             if key == ord(" "):
+                if report is not None:  # 다시 등록하면 지금까지를 발표 하나로 끝낸다
+                    end_session(report, monitor, gaze, s)
+                    base = report = None
                 recorder, check_until, message = BaselineRecorder(REGISTER_S), None, ""
             elif key == ord("q"):
                 break
@@ -127,9 +145,8 @@ def main():
         faces.close()
         poses.close()
         cv2.destroyAllWindows()
-    if gaze is not None:
-        print(gaze.summary())
-        print("이벤트:", monitor.events)
+        if report is not None:
+            end_session(report, monitor, gaze, s)
 
 
 if __name__ == "__main__":

@@ -132,3 +132,10 @@ class EventMonitor:
     def active(self):
         """지금 진행 중인 이벤트 종류."""
         return [k for k, d in self.detectors.items() if d.active]
+
+    def finish(self, t):
+        """발표가 끝날 때 부른다. 진행 중인 이벤트를 t에 끝난 것으로 기록한다."""
+        for kind, det in self.detectors.items():
+            if det.active:
+                self.events.append({"type": kind, "t": round(det.start_t, 1), "dur": round(t - det.start_t, 1)})
+                det.active, det.since = False, None
