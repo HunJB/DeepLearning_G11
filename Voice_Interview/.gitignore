@@ -1,0 +1,13 @@
+/.venv/
+/.venv-tts/
+/models/
+/runtime/
+/recordings/
+/config/local.json
+.env
+.env.*
+__pycache__/
+*.pyc
+*.wav
+*.gguf
+*.safetensors
