@@ -69,6 +69,16 @@ def load_backend(name, whisper_model, device):
 
         return decode, "GPU" if use_gpu else "CPU"
 
+    model, processor = load_whisper_model(whisper_model, device)
+    settings = load_settings()[0]
+
+    def decode(samples):
+        return transcribe_whisper(model, samples, settings)
+
+    return decode, processor
+
+
+def load_whisper_model(whisper_model, device):
     use_gpu = device == "cuda"
     if use_gpu and sys.platform == "win32":
         import os
@@ -82,20 +92,19 @@ def load_backend(name, whisper_model, device):
     model = WhisperModel(whisper_model, device="cuda" if use_gpu else "cpu",
                          compute_type="float16" if use_gpu else "int8")
 
-    settings = load_settings()[0]
+    return model, "GPU" if use_gpu else "CPU"
 
-    def decode(samples):
-        segments, _ = model.transcribe(
-            samples, language="ko", beam_size=settings.beam_size, vad_filter=settings.vad_filter,
-            vad_parameters={"threshold": settings.vad_threshold,
-                            "min_silence_duration_ms": settings.min_silence_ms,
-                            "speech_pad_ms": settings.speech_pad_ms},
-            hotwords=settings.hotwords,
-            condition_on_previous_text=False, without_timestamps=True,
-        )
-        return " ".join(segment.text.strip() for segment in segments).strip()
 
-    return decode, "GPU" if use_gpu else "CPU"
+def transcribe_whisper(model, samples, settings):
+    segments, _ = model.transcribe(
+        samples, language="ko", beam_size=settings.beam_size, vad_filter=settings.vad_filter,
+        vad_parameters={"threshold": settings.vad_threshold,
+                        "min_silence_duration_ms": settings.min_silence_ms,
+                        "speech_pad_ms": settings.speech_pad_ms},
+        hotwords=settings.hotwords,
+        condition_on_previous_text=False, without_timestamps=True,
+    )
+    return " ".join(segment.text.strip() for segment in segments).strip()
 
 
 def transcribe(decode, samples, rate):
