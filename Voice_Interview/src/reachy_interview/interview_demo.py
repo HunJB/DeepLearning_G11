@@ -2,11 +2,13 @@ import argparse
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
-from threading import Thread
+from threading import Event, Lock, Thread
 import time
 import tkinter as tk
 from tkinter import ttk
-import winsound
+
+import sounddevice as sd
+from scipy.io import wavfile
 
 from .live_stt import App, WHISPER
 from .llm import LocalLlm
@@ -25,6 +27,35 @@ SAMPLE_DOCUMENTS = """자기소개서
 음성 AI 인턴은 한국어 음성 인식 모델의 오류와 지연을 측정하고, 결과를 서비스에 적용한다."""
 
 
+def play_question(path, cancelled, on_start):
+    rate, samples = wavfile.read(path)
+    if samples.ndim == 1:
+        samples = samples[:, None]
+    position = 0
+    finished = Event()
+
+    def output(buffer, frames, timing, status):
+        nonlocal position
+        if cancelled.is_set():
+            raise sd.CallbackAbort
+        chunk = samples[position:position + frames]
+        buffer[:len(chunk)] = chunk
+        buffer[len(chunk):] = 0
+        position += len(chunk)
+        if position == len(samples):
+            raise sd.CallbackStop
+
+    if cancelled.is_set():
+        return
+    with sd.OutputStream(samplerate=rate, channels=samples.shape[1], dtype=samples.dtype.name,
+                         callback=output, finished_callback=finished.set) as stream:
+        on_start()
+        while not finished.is_set():
+            if cancelled.wait(0.02):
+                stream.abort()
+                return
+
+
 class Demo(App):
     def __init__(self, root, cpu):
         super().__init__(root, WHISPER, "small", "cuda")
@@ -34,6 +65,10 @@ class Demo(App):
         self.search = Search()
         self.question = FIRST_QUESTION
         self.busy = False
+        self.turn = None
+        self.turn_lock = Lock()
+        self.discard_recording = False
+        self.advance_callback = None
         self.passages = []
         self.auto_interview = False
         self.completed_turns = 0
@@ -90,6 +125,18 @@ class Demo(App):
     def end_interview(self):
         self.auto_interview = False
         self.answer_ended_at = None
+        if self.advance_callback is not None:
+            self.root.after_cancel(self.advance_callback)
+            self.advance_callback = None
+        if self.turn is not None:
+            self.turn.set()
+            self.turn = None
+            self.busy = False
+            self.restore_turn_controls()
+            self.info.set("자동 면접을 종료했어요.")
+        if str(self.device["state"]) == "disabled":
+            self.discard_recording = True
+            self.info.set("자동 면접을 종료했어요.")
         if self.stream is not None:
             self.stop()
         self.session_button.configure(text="5턴 면접 시작", command=self.start_interview)
@@ -97,6 +144,13 @@ class Demo(App):
             self.ask_button.configure(state="normal")
             self.play_button.configure(state="normal")
         self.motion.set("idle")
+
+    def restore_turn_controls(self):
+        self.ask_button.configure(state="normal")
+        self.play_button.configure(state="normal")
+        self.model_picker.configure(state="readonly")
+        if self.model is not None and self.devices:
+            self.start_button.configure(state="normal")
 
     def start(self):
         super().start()
@@ -146,61 +200,90 @@ class Demo(App):
         previous, engine = self.question, self.engine.get()
         history = tuple(self.history[:-2][-4:]) if self.auto_interview else ()
         ended_at = self.answer_ended_at
+        turn = self.turn = Event()
         self.busy = True
         self.motion.set("thinking")
         self.info.set("자료 검색 및 질문 생성 중…" if generate else "음성 합성 중…")
         for control in (self.start_button, self.model_picker, self.ask_button, self.play_button):
             control.configure(state="disabled")
 
-        def worker():
+        def emit(kind, value=None):
+            self.events.put((kind, (turn, value)))
+
+        def render_turn():
             question = previous
-            try:
-                if generate:
-                    if self.llm.process is None or self.llm.process.poll() is not None:
-                        self.llm.start()
-                    passages = self.search.retrieve(docs, (previous + " " + answer) if answer else "지원자의 주요 경험과 채용 직무")
-                    question = self.llm.question(previous if answer else "", answer, passages, history)
-                    self.events.put(("question", (question, passages)))
-                actual_engine = engine
-                with TemporaryDirectory(prefix="reachy_question_") as temp:
-                    wav = Path(temp) / "question.wav"
-                    try:
-                        if engine == "MeloTTS":
-                            self.melo.synthesize(spoken_text(question), wav)
-                        else:
-                            synthesize(question, wav, engine)
-                    except (RuntimeError, OSError, subprocess.TimeoutExpired):
-                        if engine != "MeloTTS":
-                            raise
-                        actual_engine = "Windows 한국어"
-                        synthesize(question, wav, actual_engine)
-                    if self.llm.closed.is_set():
+            if generate:
+                if self.llm.process is None or self.llm.process.poll() is not None:
+                    self.llm.start()
+                if turn.is_set():
+                    return
+                passages = self.search.retrieve(docs, (previous + " " + answer) if answer else "지원자의 주요 경험과 채용 직무")
+                if turn.is_set():
+                    return
+                question = self.llm.question(previous if answer else "", answer, passages, history)
+                if turn.is_set():
+                    return
+                emit("question", (question, passages))
+            actual_engine = engine
+            with TemporaryDirectory(prefix="reachy_question_") as temp:
+                wav = Path(temp) / "question.wav"
+                try:
+                    if engine == "MeloTTS":
+                        self.melo.synthesize(spoken_text(question), wav)
+                    else:
+                        synthesize(question, wav, engine)
+                except (RuntimeError, OSError, subprocess.TimeoutExpired):
+                    if turn.is_set():
                         return
-                    delay = time.monotonic() - ended_at if ended_at is not None else None
-                    self.motion.set("speaking")
-                    winsound.PlaySound(str(wav), winsound.SND_FILENAME)
-                detail = f"재생 완료 · {actual_engine}"
-                if delay is not None:
-                    detail += f" · 답변 종료 → 재생 요청 {delay:.1f}초"
-                self.events.put(("turn_done", (True, detail)))
+                    if engine != "MeloTTS":
+                        raise
+                    actual_engine = "Windows 한국어"
+                    synthesize(question, wav, actual_engine)
+                if turn.is_set():
+                    return
+                delay = time.monotonic() - ended_at if ended_at is not None else None
+                play_question(wav, turn, lambda: emit("speaking"))
+            detail = f"재생 완료 · {actual_engine}"
+            if delay is not None:
+                detail += f" · 답변 종료 → 재생 요청 {delay:.1f}초"
+            emit("turn_done", (True, detail))
+
+        def worker():
+            try:
+                with self.turn_lock:
+                    if not turn.is_set():
+                        render_turn()
             except Exception as exc:
-                self.events.put(("turn_done", (False, f"오류 · {exc}")))
+                emit("turn_done", (False, f"오류 · {exc}"))
         Thread(target=worker, daemon=True).start()
 
     def handle_custom_event(self, kind, value):
+        if self.discard_recording:
+            if kind == "text":
+                return True
+            if kind in ("done", "error"):
+                self.discard_recording = False
         if kind == "done" and self.auto_interview:
             # Let the base handler restore the audio controls before starting the next phase.
-            self.root.after_idle(self.advance_interview)
+            self.advance_callback = self.root.after_idle(self.advance_interview)
             return False
         if kind == "done":
             self.motion.set("idle")
         if kind == "error" and self.auto_interview:
             self.end_interview()
+            self.discard_recording = False
             self.info.set("음성 인식 오류 · 자동 진행을 멈췄어요.")
             return False
         if kind == "melo_status":
             if not self.busy and self.engine.get() == "MeloTTS":
                 self.info.set(value)
+            return True
+        if kind in ("question", "speaking", "turn_done"):
+            turn, value = value
+            if turn is not self.turn:
+                return True
+        if kind == "speaking":
+            self.motion.set("speaking")
             return True
         if kind == "question":
             self.question, self.passages = value
@@ -209,13 +292,10 @@ class Demo(App):
             return True
         if kind == "turn_done":
             success, detail = value
+            self.turn = None
             self.busy = False
             self.info.set(detail)
-            self.ask_button.configure(state="normal")
-            self.play_button.configure(state="normal")
-            self.model_picker.configure(state="readonly")
-            if self.model is not None and self.devices:
-                self.start_button.configure(state="normal")
+            self.restore_turn_controls()
             if self.auto_interview:
                 if not success:
                     self.end_interview()
@@ -236,6 +316,7 @@ class Demo(App):
         return False
 
     def advance_interview(self):
+        self.advance_callback = None
         if not self.auto_interview or self.busy:
             return
         if not self.box.get("1.0", "end-1c").strip():
@@ -257,6 +338,7 @@ class Demo(App):
             self.run_turn(True)
 
     def close(self):
+        self.end_interview()
         self.llm.close()
         self.melo.close()
         super().close()
