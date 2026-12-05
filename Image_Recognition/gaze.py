@@ -7,14 +7,14 @@
   - away : 그 밖
 얼굴이 안 보이는 프레임은 판정하지 않고, 비율 계산에서도 뺀다.
 
-기준 방향은 5순위(기준 자세 등록)에서 채운다. 그 전에는 (0, 0)을 쓰고,
-웹캠 확인용 실행에서는 'b' 키로 현재 각도를 기준으로 잡는다.
+기준 방향은 5순위(baseline.py, 기준 자세 등록)에서 채운다. 등록 전에는 (0, 0)을 쓴다.
+웹캠 확인용 실행에서는 시작하자마자 등록하고, 'b' 키로 다시 등록한다.
 """
 import time
-from dataclasses import dataclass
 
 import cv2
 
+from baseline import Baseline, BaselineRecorder
 from face_tracker import FaceTracker
 
 # 초깃값. 녹화 시험(문서 6장)으로 조정한다.
@@ -25,13 +25,6 @@ SCRIPT_MIN_S = 3.0          # 이 시간 이상 이어진 down만 원고 보기�
 PITCH_DOWN_SIGN = +1        # 숙이면 pitch가 커진다(행렬 계산에서 추정). [확인 필요] 웹캠으로 반대면 -1
 
 ROBOT, DOWN, AWAY = "robot", "down", "away"
-
-
-@dataclass
-class Baseline:
-    """로봇을 바라볼 때의 머리 각도(도)."""
-    pitch: float = 0.0
-    yaw: float = 0.0
 
 
 def classify(face, base):
@@ -93,6 +86,7 @@ def main():
     tracker, judge = FaceTracker(), GazeJudge()
     t0 = time.monotonic()
     face = None
+    recorder, msg = BaselineRecorder(), ""  # 시작하자마자 기준 자세를 등록한다
     try:
         while True:
             ok, frame = cap.read()
@@ -100,6 +94,25 @@ def main():
                 break
             t = time.monotonic() - t0
             face = tracker.detect(frame, t * 1000)
+            if recorder is not None:
+                judge.update(None, t)  # 등록 중에는 판정하지 않는다
+                if recorder.update(face, t):
+                    base, err = recorder.result()
+                    if base is not None:
+                        judge = GazeJudge(base)  # 등록 전 집계는 버린다
+                        msg = f"baseline set: pitch {base.pitch:+.1f} yaw {base.yaw:+.1f}"
+                    else:
+                        msg = f"baseline failed: {err}"
+                    recorder = None
+                else:
+                    lines = [f"REGISTERING {recorder.remaining_s(t):.1f}s",
+                             "sit straight, look at the robot"]
+                    for k, text in enumerate(lines):
+                        cv2.putText(frame, text, (10, 25 + 25 * k), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2)
+                    cv2.imshow("gaze (b: baseline, q: quit)", frame)
+                    if cv2.waitKey(1) & 0xFF == ord("q"):
+                        break
+                    continue
             state = judge.update(face, t)
 
             s = judge.summary()
@@ -107,14 +120,14 @@ def main():
             lines = [f"state {state or 'no face'}"]
             if face is not None:
                 lines.append(f"d_pitch {face.pitch - judge.base.pitch:+5.1f}  d_yaw {face.yaw - judge.base.yaw:+5.1f}")
-            lines += [f"robot {ratio}", f"script reads {s['script_read_count']}", "b: set baseline  q: quit"]
+            lines += [f"robot {ratio}", f"script reads {s['script_read_count']}", msg, "b: set baseline  q: quit"]
             for k, text in enumerate(lines):
                 cv2.putText(frame, text, (10, 25 + 25 * k), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2)
 
             cv2.imshow("gaze (b: baseline, q: quit)", frame)
             key = cv2.waitKey(1) & 0xFF
-            if key == ord("b") and face is not None:
-                judge.base = Baseline(face.pitch, face.yaw)  # 임시. 5순위에서 몇 초 평균으로 바꾼다
+            if key == ord("b"):
+                recorder = BaselineRecorder()
             elif key == ord("q"):
                 break
     finally:
