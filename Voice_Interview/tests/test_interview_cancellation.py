@@ -28,6 +28,7 @@ class InterviewCancellationTests(TestCase):
         demo.stream = None
         demo.auto_interview = True
         demo.answer_ended_at = None
+        demo.stt_finished_at = None
         demo.busy = False
         demo.turn = None
         demo.turn_lock = Lock()
@@ -96,3 +97,30 @@ class InterviewCancellationTests(TestCase):
             stream = output.return_value.__enter__.return_value
             interview_demo.play_question("question.wav", cancelled, cancelled.set)
         stream.abort.assert_called_once_with()
+
+    def test_timing_breakdown_includes_startup_and_excludes_playback_duration(self):
+        self.demo.answer_ended_at = 10.0
+        self.demo.stt_finished_at = 10.5
+        self.demo.llm.process = None
+        self.demo.llm.question.return_value = "어떻게 검증했나요?"
+
+        def playback(path, turn, on_start):
+            on_start()
+
+        with (
+            patch.object(interview_demo, "Thread") as thread,
+            patch.object(interview_demo, "synthesize"),
+            patch.object(interview_demo, "play_question", side_effect=playback),
+            patch.object(interview_demo.time, "monotonic", side_effect=[11, 13, 13, 14, 14, 16, 16, 19, 20]),
+        ):
+            self.demo.run_turn(True)
+            thread.call_args.kwargs["target"]()
+
+        self.assertEqual(self.demo.events.get_nowait()[0], "question")
+        self.assertEqual(self.demo.events.get_nowait()[0], "speaking")
+        kind, (_, (success, detail)) = self.demo.events.get_nowait()
+        self.assertEqual(kind, "turn_done")
+        self.assertTrue(success)
+        for measurement in ("STT 마무리 0.50초", "RAG 1.00초", "LLM 4.00초", "TTS 3.00초",
+                            "답변 종료 → 출력 시작 10.00초"):
+            self.assertIn(measurement, detail)

@@ -74,6 +74,7 @@ class Demo(App):
         self.completed_turns = 0
         self.history = []
         self.answer_ended_at = None
+        self.stt_finished_at = None
         root.title("Reachy Mini | 로컬 면접 데모")
         root.geometry("850x770")
         panel = ttk.Frame(root, padding=(16, 0, 16, 16))
@@ -116,6 +117,7 @@ class Demo(App):
         self.completed_turns = 0
         self.history = []
         self.answer_ended_at = None
+        self.stt_finished_at = None
         self.question = FIRST_QUESTION
         self.output.set(self.question)
         self.show("")
@@ -167,6 +169,7 @@ class Demo(App):
         was_recording = self.stream is not None
         if self.auto_interview and self.stream is not None:
             self.answer_ended_at = time.monotonic()
+            self.stt_finished_at = None
         super().stop()
         if was_recording:
             self.motion.set("thinking")
@@ -200,6 +203,7 @@ class Demo(App):
         previous, engine = self.question, self.engine.get()
         history = tuple(self.history[:-2][-4:]) if self.auto_interview else ()
         ended_at = self.answer_ended_at
+        stt_finished_at = self.stt_finished_at
         turn = self.turn = Event()
         self.busy = True
         self.motion.set("thinking")
@@ -212,21 +216,31 @@ class Demo(App):
 
         def render_turn():
             question = previous
+            timings = {}
+            if ended_at is not None and stt_finished_at is not None:
+                timings["STT 마무리"] = stt_finished_at - ended_at
             if generate:
+                started_at = time.monotonic()
                 if self.llm.process is None or self.llm.process.poll() is not None:
                     self.llm.start()
+                startup = time.monotonic() - started_at
                 if turn.is_set():
                     return
+                started_at = time.monotonic()
                 passages = self.search.retrieve(docs, (previous + " " + answer) if answer else "지원자의 주요 경험과 채용 직무")
+                timings["RAG"] = time.monotonic() - started_at
                 if turn.is_set():
                     return
+                started_at = time.monotonic()
                 question = self.llm.question(previous if answer else "", answer, passages, history)
+                timings["LLM"] = startup + time.monotonic() - started_at
                 if turn.is_set():
                     return
                 emit("question", (question, passages))
             actual_engine = engine
             with TemporaryDirectory(prefix="reachy_question_") as temp:
                 wav = Path(temp) / "question.wav"
+                started_at = time.monotonic()
                 try:
                     if engine == "MeloTTS":
                         self.melo.synthesize(spoken_text(question), wav)
@@ -241,11 +255,16 @@ class Demo(App):
                     synthesize(question, wav, actual_engine)
                 if turn.is_set():
                     return
-                delay = time.monotonic() - ended_at if ended_at is not None else None
-                play_question(wav, turn, lambda: emit("speaking"))
+                timings["TTS"] = time.monotonic() - started_at
+
+                def on_playback_start():
+                    if ended_at is not None:
+                        timings["답변 종료 → 출력 시작"] = time.monotonic() - ended_at
+                    emit("speaking")
+
+                play_question(wav, turn, on_playback_start)
             detail = f"재생 완료 · {actual_engine}"
-            if delay is not None:
-                detail += f" · 답변 종료 → 재생 요청 {delay:.1f}초"
+            detail += " · " + " / ".join(f"{name} {seconds:.2f}초" for name, seconds in timings.items())
             emit("turn_done", (True, detail))
 
         def worker():
@@ -264,6 +283,7 @@ class Demo(App):
             if kind in ("done", "error"):
                 self.discard_recording = False
         if kind == "done" and self.auto_interview:
+            self.stt_finished_at = time.monotonic()
             # Let the base handler restore the audio controls before starting the next phase.
             self.advance_callback = self.root.after_idle(self.advance_interview)
             return False
@@ -295,6 +315,8 @@ class Demo(App):
             self.turn = None
             self.busy = False
             self.info.set(detail)
+            if success:
+                print(detail, flush=True)
             self.restore_turn_controls()
             if self.auto_interview:
                 if not success:
