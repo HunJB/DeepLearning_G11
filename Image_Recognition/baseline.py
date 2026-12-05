@@ -8,8 +8,10 @@
   - 얼굴이 보인 프레임이 MIN_VISIBLE_RATIO보다 적다
   - 너무 멀다(눈동자 사이가 MIN_IOD_FOR_ANGLES px 미만, 각도를 믿을 수 없다)
   - 등록 중 머리가 움직였다(각도 표준편차가 MAX_STD_DEG 초과)
-
-자세(F3) 기준값은 4순위(Pose)를 만들 때 Baseline에 더한다.
+with_pose=True면 자세(F3) 기준값도 같은 시간에 잡고, 다음 경우에도 실패한다:
+  - 귀·어깨가 보인 프레임이 MIN_VISIBLE_RATIO보다 적다
+  - 등록 중 몸이 움직였다(어깨선 각도 표준편차 MAX_STD_DEG 초과, 귀-어깨 비율 변동 MAX_NECK_CV 초과)
+  - 어깨가 이미 기울어 있다(MAX_BASE_TILT_DEG 초과). 문서 F2의 "등록 때 자세가 이미 나쁘면" 대응
 """
 from dataclasses import dataclass
 
@@ -19,31 +21,40 @@ from face_tracker import MIN_IOD_FOR_ANGLES
 
 # 초깃값. 녹화 시험(문서 6장)으로 조정한다.
 REGISTER_S = 3.0          # 등록 시간(문서: 3∼5초)
-MIN_VISIBLE_RATIO = 0.8   # 등록 중 얼굴이 보여야 하는 프레임 비율
-MAX_STD_DEG = 3.0         # 등록 중 숙임·돌림 각도의 표준편차 상한
+MIN_VISIBLE_RATIO = 0.8   # 등록 중 얼굴(자세 등록이면 귀·어깨도)이 보여야 하는 프레임 비율
+MAX_STD_DEG = 3.0         # 등록 중 숙임·돌림·어깨선 각도의 표준편차 상한
+MAX_NECK_CV = 0.05        # 등록 중 귀-어깨 비율의 표준편차 ÷ 중앙값 상한
+MAX_BASE_TILT_DEG = 8.0   # 등록 때 어깨선이 이보다 기울어 있으면 다시 등록
 
 
 @dataclass
 class Baseline:
-    """로봇을 바라볼 때의 머리 각도(도)."""
+    """로봇을 바라볼 때의 머리 각도(도)와 바른 자세 값(자세를 등록하지 않았으면 None)."""
     pitch: float = 0.0
     yaw: float = 0.0
+    shoulder_tilt: float | None = None  # 어깨선 각도(도)
+    neck_ratio: float | None = None     # 귀-어깨 높이 ÷ 어깨너비
 
 
 class BaselineRecorder:
-    def __init__(self, duration_s=REGISTER_S):
+    def __init__(self, duration_s=REGISTER_S, with_pose=False):
         self.duration_s = duration_s
+        self.with_pose = with_pose
         self.start = None
         self.frames = 0
         self.faces = []
+        self.poses = []
 
-    def update(self, face, t):
-        """프레임마다 부른다. face: FaceResult 또는 None, t: 초. 등록 시간이 다 차면 True."""
+    def update(self, face, t, pose=None):
+        """프레임마다 부른다. face: FaceResult 또는 None, t: 초, pose: PoseResult 또는 None.
+        등록 시간이 다 차면 True."""
         if self.start is None:
             self.start = t
         self.frames += 1
         if face is not None:
             self.faces.append(face)
+        if pose is not None:
+            self.poses.append(pose)
         return t - self.start >= self.duration_s
 
     def remaining_s(self, t):
@@ -59,4 +70,17 @@ class BaselineRecorder:
         yaw = np.array([f.yaw for f in self.faces])
         if pitch.std() > MAX_STD_DEG or yaw.std() > MAX_STD_DEG:
             return None, "head moved: hold still"
-        return Baseline(float(np.median(pitch)), float(np.median(yaw))), None
+        base = Baseline(float(np.median(pitch)), float(np.median(yaw)))
+        if not self.with_pose:
+            return base, None
+
+        if len(self.poses) / self.frames < MIN_VISIBLE_RATIO:
+            return None, "body not visible enough"
+        tilt = np.array([p.shoulder_tilt for p in self.poses])
+        neck = np.array([p.neck_ratio for p in self.poses])
+        if tilt.std() > MAX_STD_DEG or neck.std() > MAX_NECK_CV * np.median(neck):
+            return None, "body moved: hold still"
+        if abs(np.median(tilt)) > MAX_BASE_TILT_DEG:
+            return None, "shoulders tilted: sit straight"
+        base.shoulder_tilt, base.neck_ratio = float(np.median(tilt)), float(np.median(neck))
+        return base, None
