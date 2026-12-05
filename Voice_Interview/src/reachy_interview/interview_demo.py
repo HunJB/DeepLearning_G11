@@ -73,6 +73,7 @@ class Demo(App):
         self.auto_interview = False
         self.completed_turns = 0
         self.history = []
+        self.answers = []
         self.answer_ended_at = None
         self.stt_finished_at = None
         root.title("Reachy Mini | 로컬 면접 데모")
@@ -116,6 +117,7 @@ class Demo(App):
         self.auto_interview = True
         self.completed_turns = 0
         self.history = []
+        self.answers = []
         self.answer_ended_at = None
         self.stt_finished_at = None
         self.question = FIRST_QUESTION
@@ -194,6 +196,15 @@ class Demo(App):
         messagebox.showinfo("참고 문단", "\n\n".join(self.passages) or "아직 검색한 문단이 없습니다.",
                             parent=self.root)
 
+    def begin_turn(self, status):
+        self.turn = Event()
+        self.busy = True
+        self.motion.set("thinking")
+        self.info.set(status)
+        for control in (self.start_button, self.model_picker, self.ask_button, self.play_button):
+            control.configure(state="disabled")
+        return self.turn
+
     def run_turn(self, generate):
         if self.busy or self.stream is not None or str(self.device["state"]) == "disabled":
             self.info.set("녹음을 중지하고 전사가 끝난 뒤 다시 눌러 주세요.")
@@ -204,12 +215,7 @@ class Demo(App):
         history = tuple(self.history[:-2][-4:]) if self.auto_interview else ()
         ended_at = self.answer_ended_at
         stt_finished_at = self.stt_finished_at
-        turn = self.turn = Event()
-        self.busy = True
-        self.motion.set("thinking")
-        self.info.set("자료 검색 및 질문 생성 중…" if generate else "음성 합성 중…")
-        for control in (self.start_button, self.model_picker, self.ask_button, self.play_button):
-            control.configure(state="disabled")
+        turn = self.begin_turn("자료 검색 및 질문 생성 중…" if generate else "음성 합성 중…")
 
         def emit(kind, value=None):
             self.events.put((kind, (turn, value)))
@@ -276,6 +282,30 @@ class Demo(App):
                 emit("turn_done", (False, f"오류 · {exc}"))
         Thread(target=worker, daemon=True).start()
 
+    def run_feedback(self, closing_status):
+        answers = tuple(self.answers)
+        turn = self.begin_turn("답변을 바탕으로 종합 피드백 작성 중…")
+
+        def worker():
+            try:
+                with self.turn_lock:
+                    if turn.is_set():
+                        return
+                    if self.llm.process is None or self.llm.process.poll() is not None:
+                        self.llm.start()
+                    if turn.is_set():
+                        return
+                    strength, improvement = self.llm.feedback(answers)
+                result = "\n\n".join(
+                    f"{label} · {number}번 답변 ‘{quote}’\n{comment}"
+                    for label, (number, quote, comment) in (("잘한 점", strength), ("보완할 점", improvement))
+                )
+            except Exception:
+                result = None
+            self.events.put(("feedback_done", (turn, (result, closing_status))))
+
+        Thread(target=worker, daemon=True).start()
+
     def handle_custom_event(self, kind, value):
         if self.discard_recording:
             if kind == "text":
@@ -298,7 +328,7 @@ class Demo(App):
             if not self.busy and self.engine.get() == "MeloTTS":
                 self.info.set(value)
             return True
-        if kind in ("question", "speaking", "turn_done"):
+        if kind in ("question", "speaking", "turn_done", "feedback_done"):
             turn, value = value
             if turn is not self.turn:
                 return True
@@ -310,6 +340,18 @@ class Demo(App):
             self.output.set(self.question)
             self.info.set(f"RAG 문단 {len(self.passages)}개 참고 · 음성 합성 중…")
             return True
+        if kind == "feedback_done":
+            result, closing_status = value
+            self.turn = None
+            self.busy = False
+            self.restore_turn_controls()
+            self.end_interview()
+            if result is not None:
+                self.output.set(result)
+            else:
+                closing_status = f"종합 피드백 생성 실패 · {closing_status}"
+            self.info.set(f"5턴 면접 완료 · {closing_status}")
+            return True
         if kind == "turn_done":
             success, detail = value
             self.turn = None
@@ -319,11 +361,10 @@ class Demo(App):
                 print(detail, flush=True)
             self.restore_turn_controls()
             if self.auto_interview:
-                if not success:
+                if self.completed_turns >= 5:
+                    self.run_feedback(detail)
+                elif not success:
                     self.end_interview()
-                elif self.completed_turns >= 5:
-                    self.end_interview()
-                    self.info.set(f"5턴 면접 완료 · {detail}")
                 else:
                     self.start()
                     if self.stream is None:
@@ -351,6 +392,7 @@ class Demo(App):
             return
         self.completed_turns += 1
         answer = self.box.get("1.0", "end-1c").strip()
+        self.answers.append((self.question, answer))
         self.history.extend((("ai", self.question), ("human", answer[:350])))
         if self.completed_turns == 5:
             self.question = "수고하셨습니다. 면접은 여기까지입니다."

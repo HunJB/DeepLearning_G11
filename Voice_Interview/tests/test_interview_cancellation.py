@@ -23,6 +23,7 @@ class InterviewCancellationTests(TestCase):
         demo.search.retrieve.return_value = []
         demo.question = interview_demo.FIRST_QUESTION
         demo.history = []
+        demo.answers = []
         demo.devices = {"mic": 0}
         demo.model = object()
         demo.stream = None
@@ -124,3 +125,31 @@ class InterviewCancellationTests(TestCase):
         for measurement in ("STT 마무리 0.50초", "RAG 1.00초", "LLM 4.00초", "TTS 3.00초",
                             "답변 종료 → 출력 시작 10.00초"):
             self.assertIn(measurement, detail)
+
+    def test_fifth_turn_generates_feedback_from_complete_answers(self):
+        self.demo.completed_turns = 4
+        self.demo.answers = [("이전 질문", "이전 답변")] * 4
+        final_answer = "마지막 답변입니다. " * 40
+        self.demo.box.get.return_value = final_answer
+        self.demo.llm.feedback.return_value = ((1, "이전 답변", "잘한 점입니다."), (5, "마지막 답변", "더 설명해 보세요."))
+        with patch.object(interview_demo, "Thread") as thread:
+            self.demo.advance_interview()
+            closing_turn = self.demo.turn
+            self.demo.handle_custom_event("turn_done", (closing_turn, (True, "재생 완료")))
+            thread.call_args.kwargs["target"]()
+
+        self.demo.llm.feedback.assert_called_once()
+        self.assertEqual(self.demo.llm.feedback.call_args.args[0][-1][1], final_answer.strip())
+        self.assertEqual(len(self.demo.history[-1][1]), 350)
+        self.assertTrue(self.demo.handle_custom_event(*self.demo.events.get_nowait()))
+        self.assertFalse(self.demo.auto_interview)
+        self.assertIn("5번 답변 ‘마지막 답변’", self.demo.output.set.call_args.args[0])
+
+    def test_ending_during_feedback_ignores_late_result(self):
+        self.demo.answers = [("질문", "답변")] * 5
+        with patch.object(interview_demo, "Thread"):
+            self.demo.run_feedback("재생 완료")
+        old_turn = self.demo.turn
+        self.demo.end_interview()
+        self.assertTrue(self.demo.handle_custom_event("feedback_done", (old_turn, ("이전 피드백", "재생 완료"))))
+        self.demo.output.set.assert_not_called()
