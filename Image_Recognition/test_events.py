@@ -25,7 +25,7 @@ def test_smoother_moving_average_and_window():
 def test_episodes_count_only_long_enough():
     ep = Episodes(min_s=3.0)
     out = [ep.update(on, t) for t, on in [(0, True), (2.0, False), (5, True), (8, True), (8.5, True), (9, False), (10, True)]]
-    assert out == [None, None, None, "start", None, None, None]  # 3초를 넘은 순간 한 번만
+    assert out == [None, None, None, "start", None, "end", None]  # 3초를 넘은 순간 한 번, 끝날 때 한 번(2초 구간은 없음)
     assert ep.done == [(5, 4)]
     assert ep.all(12.0) == [(5, 4)]
     assert ep.all(13.5) == [(5, 4), (10, 3.5)]

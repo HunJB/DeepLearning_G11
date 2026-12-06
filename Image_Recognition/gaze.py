@@ -54,6 +54,7 @@ class GazeJudge:
         self.prev = None         # 마지막으로 얼굴이 보였을 때의 상태(문턱 분리용)
         self.episodes = {DOWN: Episodes(SCRIPT_MIN_S), AWAY: Episodes(AWAY_MIN_S)}
         self.started = []        # 이번 프레임에 사건이 된 종류(리액션 후보)
+        self.ended = []          # 이번 프레임에 끝난 사건 종류
 
     def update(self, face, t):
         """face: FaceResult 또는 None, t: 초. 이번 프레임의 상태를 돌려준다(얼굴 없으면 None).
@@ -66,7 +67,9 @@ class GazeJudge:
 
         face = self.smoother.update(face, t)
         state = None if face is None else classify(face, self.base, self.prev)
-        self.started = [kind for kind, ep in self.episodes.items() if ep.update(state == kind, t) == "start"]
+        changes = {kind: ep.update(state == kind, t) for kind, ep in self.episodes.items()}
+        self.started = [kind for kind, c in changes.items() if c == "start"]
+        self.ended = [kind for kind, c in changes.items() if c == "end"]
 
         self.state, self.last_t = state, t
         if state is not None:

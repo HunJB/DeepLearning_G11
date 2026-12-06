@@ -58,6 +58,7 @@ class PostureJudge:
         self.prev = frozenset()  # 마지막으로 몸이 보였을 때의 문제 집합(문턱 분리용)
         self.episodes = {SLOUCH: Episodes(POSTURE_MIN_S), TILT: Episodes(POSTURE_MIN_S)}
         self.started = []        # 이번 프레임에 사건이 된 종류(리액션 후보)
+        self.ended = []          # 이번 프레임에 끝난 사건 종류
 
     def update(self, pose, t):
         """pose: PoseResult 또는 None, t: 초. 이번 프레임의 문제 집합을 돌려준다(몸이 안 보이면 None).
@@ -71,8 +72,10 @@ class PostureJudge:
 
         pose = self.smoother.update(pose, t)
         problems = None if pose is None else classify(pose, self.base, self.prev)
-        self.started = [kind for kind, ep in self.episodes.items()
-                        if ep.update(problems is not None and kind in problems, t) == "start"]
+        changes = {kind: ep.update(problems is not None and kind in problems, t)
+                   for kind, ep in self.episodes.items()}
+        self.started = [kind for kind, c in changes.items() if c == "start"]
+        self.ended = [kind for kind, c in changes.items() if c == "end"]
 
         self.problems, self.last_t = problems, t
         if problems is not None:

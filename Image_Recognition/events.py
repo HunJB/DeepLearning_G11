@@ -2,7 +2,7 @@
 
 회의록의 실패담("1초에 한 번씩 경고")을 막는다. 프레임 하나의 판정을 그대로 쓰지 않는다.
   - Smoother    : 지표를 최근 SMOOTH_S초 이동 평균으로 바꾼다(평활화)
-  - Episodes    : 조건이 min_s 이상 이어져야 사건으로 센다(지속 시간). 사건이 되는 순간 "start"를 돌려준다
+  - Episodes    : 조건이 min_s 이상 이어져야 사건으로 센다(지속 시간). 사건이 되는 순간 "start", 끝나는 순간 "end"
   - ReactionGate: 같은 종류는 COOLDOWN_S 동안 다시 리액션하지 않고, 1분에 MAX_PER_MIN회까지만 한다
 들어감/나옴 문턱 분리는 각 판정(gaze.classify, posture.classify)이 직전 상태를 받아 처리한다.
 무효 구간: 얼굴·몸이 안 보이거나 로봇이 움직이는 프레임은 None으로 넘겨 판정하지 않는다.
@@ -52,7 +52,8 @@ class Episodes:
         self.done = []
 
     def update(self, on, t):
-        """구간이 min_s를 처음 넘은 프레임에서 "start", 그 밖에는 None."""
+        """구간이 min_s를 처음 넘은 프레임에서 "start", 사건이 된 구간이 끝난 프레임에서 "end", 그 밖에는 None.
+        끝난 구간은 done[-1]에 (시작, 지속)으로 있다."""
         if on:
             if self.since is None:
                 self.since = t
@@ -60,9 +61,12 @@ class Episodes:
                 self.fired = True
                 return "start"
         elif self.since is not None:
-            if t - self.since >= self.min_s:
+            counted = t - self.since >= self.min_s
+            if counted:
                 self.done.append((self.since, t - self.since))
             self.since, self.fired = None, False
+            if counted:
+                return "end"
         return None
 
     def all(self, t_last):
