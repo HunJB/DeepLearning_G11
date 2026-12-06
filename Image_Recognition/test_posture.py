@@ -123,6 +123,19 @@ def test_register_pose_baseline():
     assert err is None and base.shoulder_tilt == 2.0 and base.neck_ratio == 0.62
 
 
+def test_register_accepts_small_tilt():
+    base, err = record([pose(tilt=4.5)] * N)
+    assert err is None and base.shoulder_tilt == 4.5
+
+
+def test_register_tilt_limit_below_judgment_threshold():
+    # 등록이 받아 주는 가장 기울어진 자세에서 반대로 기울지 않고 바르게(0도) 앉으면 기울어짐이 아니어야 한다
+    import baseline
+    import posture
+    assert baseline.MAX_BASE_TILT_DEG < posture.TILT_DEG
+    assert classify(pose(tilt=0.0), Baseline(shoulder_tilt=baseline.MAX_BASE_TILT_DEG, neck_ratio=0.60)) == set()
+
+
 def test_register_without_pose_ignores_body():
     base, err = record([None] * N, with_pose=False)
     assert err is None and base.neck_ratio is None
@@ -132,6 +145,7 @@ def test_register_without_pose_ignores_body():
     ([None] * N, "shoulders not visible: move back (0.8-1 m)"),
     ([pose(neck=n) for n in np.linspace(0.5, 0.7, N)], "body moved: hold still"),
     ([pose(tilt=10.0)] * N, "shoulders tilted: sit straight"),
+    ([pose(tilt=-6.0)] * N, "shoulders tilted: sit straight"),  # 5도 넘으면 다시 등록
 ])
 def test_register_pose_failures(poses, reason):
     assert record(poses) == (None, reason)
