@@ -132,3 +132,19 @@ def test_times_are_from_presentation_start():
     summary = s.summary()
     assert summary["duration_s"] == pytest.approx(20, abs=0.2)  # 첫 프레임부터 마지막 프레임까지
     assert 5 <= summary["posture"]["slouch"]["times"][0]["t"] < 6
+
+
+def test_dropped_frames_do_not_split_events():
+    # 10% 프레임에서 얼굴·몸을 놓쳐도 60초 구부정은 1회, 리액션 1회다(고치기 전에는 1%만 놓쳐도 3∼8회로 셌다)
+    rng = np.random.default_rng(0)
+    s = Session(BASE)
+    reactions = []
+    for k in range(90 * FPS):
+        t = k / FPS
+        neck = 0.45 if 10 <= t < 70 else 0.60
+        f = None if rng.random() < 0.1 else face(BASE.pitch, BASE.yaw)
+        b = None if rng.random() < 0.1 else pose(1.0, neck)
+        reactions += reacts(s.update(f, b, t))
+    slouch = s.summary()["posture"]["slouch"]
+    assert reactions == ["slouch"] and slouch["count"] == 1
+    assert slouch["total_s"] == pytest.approx(60, abs=1)

@@ -110,7 +110,8 @@ def main():
                 g, p = session.gaze, session.posture
                 lines = [f"gaze {g.state or 'no face'}",
                          "posture " + ("no body" if p.problems is None else (", ".join(sorted(p.problems)) or "good")),
-                         f"events {len(session.events)}  reactions {sum(m['react'] for m in session.events)}"]
+                         f"events {len(session.events)}  reactions {sum(m['react'] for m in session.events)}",
+                         msg]  # 다시 등록이 실패하면 이전 기준으로 계속 판정한다는 것을 보여 준다
                 if t - react_t < REACT_SHOW_S:
                     lines.append(f"REACT: {react}")
             lines += [f"fps {fps:4.1f}", "b: set baseline  q: quit"]

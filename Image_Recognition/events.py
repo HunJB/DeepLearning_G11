@@ -6,6 +6,7 @@
   - ReactionGate: 같은 종류는 COOLDOWN_S 동안 다시 리액션하지 않고, 1분에 MAX_PER_MIN회까지만 한다
 들어감/나옴 문턱 분리는 각 판정(gaze.classify, posture.classify)이 직전 상태를 받아 처리한다.
 무효 구간: 얼굴·몸이 안 보이거나 로봇이 움직이는 프레임은 None으로 넘겨 판정하지 않는다.
+  짧은 놓침(GAP_S 이하)은 진행 중인 사건을 끊지 않는다. 끊으면 사건 1번이 여러 번으로 세어진다.
 
 사건(Episodes)은 리액션 제한과 상관없이 모두 기록한다. 발표 후 요약에는 실제 횟수가 들어가야 하기 때문이다.
 """
@@ -18,6 +19,7 @@ import numpy as np
 SMOOTH_S = 1.0       # 이동 평균 길이
 COOLDOWN_S = 20.0    # 같은 종류 리액션 사이 최소 간격
 MAX_PER_MIN = 2      # 1분에 할 수 있는 리액션 수(종류 합계)
+GAP_S = 1.0          # 얼굴·몸을 이 시간까지 놓쳐도 진행 중인 사건을 이어 본다
 
 
 class Smoother:
@@ -43,31 +45,42 @@ class Smoother:
 
 
 class Episodes:
-    """조건이 min_s 이상 이어진 구간을 (시작, 지속)으로 모은다. 조건이 끊기거나 안 보이면 구간이 끝난다."""
+    """조건이 min_s 이상 이어진 구간을 (시작, 지속)으로 모은다.
+    조건이 끊기면 구간이 끝난다. 안 보이는 프레임(on=None)은 gap_s까지 구간을 이어 본다."""
 
-    def __init__(self, min_s):
+    def __init__(self, min_s, gap_s=GAP_S):
         self.min_s = min_s
+        self.gap_s = gap_s
         self.since = None
+        self.last_on = None   # 조건이 마지막으로 보인 시각
         self.fired = False
         self.done = []
 
     def update(self, on, t):
-        """구간이 min_s를 처음 넘은 프레임에서 "start", 사건이 된 구간이 끝난 프레임에서 "end", 그 밖에는 None.
+        """on: True(조건 맞음) / False(조건 안 맞음) / None(안 보임).
+        구간이 min_s를 처음 넘은 프레임에서 "start", 사건이 된 구간이 끝난 프레임에서 "end", 그 밖에는 None.
         끝난 구간은 done[-1]에 (시작, 지속)으로 있다."""
         if on:
             if self.since is None:
                 self.since = t
+            self.last_on = t
             if not self.fired and t - self.since >= self.min_s:
                 self.fired = True
                 return "start"
         elif self.since is not None:
-            counted = t - self.since >= self.min_s
-            if counted:
-                self.done.append((self.since, t - self.since))
-            self.since, self.fired = None, False
-            if counted:
-                return "end"
+            if on is None:
+                if t - self.last_on <= self.gap_s:
+                    return None              # 짧은 놓침: 구간을 이어 본다
+                return self._close(self.last_on)  # 오래 안 보임: 마지막으로 보인 시각에 끝난 것으로 본다
+            return self._close(t)
         return None
+
+    def _close(self, t_end):
+        counted = t_end - self.since >= self.min_s
+        if counted:
+            self.done.append((self.since, t_end - self.since))
+        self.since, self.fired = None, False
+        return "end" if counted else None
 
     def all(self, t_last):
         """끝난 구간 + 아직 이어지는 구간(min_s 이상이면)."""

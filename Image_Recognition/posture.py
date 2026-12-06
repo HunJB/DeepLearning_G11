@@ -73,7 +73,7 @@ class PostureJudge:
 
         pose = self.smoother.update(pose, t)
         problems = None if pose is None else classify(pose, self.base, self.prev)
-        changes = {kind: ep.update(problems is not None and kind in problems, t)
+        changes = {kind: ep.update(None if problems is None else kind in problems, t)
                    for kind, ep in self.episodes.items()}
         self.started = [kind for kind, c in changes.items() if c == "start"]
         self.ended = [kind for kind, c in changes.items() if c == "end"]

@@ -79,3 +79,19 @@ def test_gaze_away_episode_and_started():
     s = judge.summary()
     assert s["away_count"] == 1 and s["away_total_s"] == pytest.approx(4.0, abs=0.5)
     assert started == [AWAY]
+
+
+def test_episodes_short_gap_keeps_episode():
+    # 안 보이는 프레임(None)이 1초 이하로 끼어도 구간은 하나다(놓친 프레임 때문에 여러 번 세지 않는다)
+    ep = Episodes(min_s=3.0, gap_s=1.0)
+    out = [ep.update(on, t) for t, on in [(0, True), (1, True), (1.5, None), (2, True), (3, True), (3.5, None), (4, True), (6, False)]]
+    assert out == [None, None, None, None, "start", None, None, "end"]
+    assert ep.done == [(0, 6)]
+
+
+def test_episodes_long_gap_ends_at_last_seen():
+    # 1초 넘게 안 보이면 마지막으로 보인 시각에 끝난 것으로 본다
+    ep = Episodes(min_s=3.0, gap_s=1.0)
+    out = [ep.update(on, t) for t, on in [(0, True), (4, True), (4.5, None), (5.5, None), (6, True)]]
+    assert out == [None, "start", None, "end", None]
+    assert ep.done == [(0, 4)] and ep.since == 6

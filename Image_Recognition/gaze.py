@@ -27,7 +27,7 @@ DOWN_PITCH_DEG = 15         # 기준보다 이만큼 더 숙이면 down
 SCRIPT_MIN_S = 3.0          # 이 시간 이상 이어진 down만 원고 보기로 센다
 AWAY_MIN_S = 2.0            # 이 시간 이상 이어진 away만 시선 이탈로 센다(문서 F8)
 HYST_DEG = 3.0              # 들어감/나옴 문턱 차이: 직전 상태에서 나가려면 이만큼 더 벗어나야 한다
-PITCH_DOWN_SIGN = +1        # 숙이면 pitch가 커진다(행렬 계산에서 추정). [확인 필요] 웹캠으로 반대면 -1
+PITCH_DOWN_SIGN = +1        # 숙이면 pitch가 커진다. 변환 행렬의 카메라 좌표가 Y-위임을 확인했다(정면 얼굴 r[1,1]≈+1)
 
 ROBOT, DOWN, AWAY = "robot", "down", "away"
 
@@ -68,7 +68,7 @@ class GazeJudge:
 
         face = self.smoother.update(face, t)
         state = None if face is None else classify(face, self.base, self.prev)
-        changes = {kind: ep.update(state == kind, t) for kind, ep in self.episodes.items()}
+        changes = {kind: ep.update(None if state is None else state == kind, t) for kind, ep in self.episodes.items()}
         self.started = [kind for kind, c in changes.items() if c == "start"]
         self.ended = [kind for kind, c in changes.items() if c == "end"]
 
