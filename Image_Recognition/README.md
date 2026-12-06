@@ -23,7 +23,7 @@
 ```bash
 git clone https://github.com/HunJB/DeepLearning_G11.git
 cd DeepLearning_G11
-git checkout claude/lucid-maxwell-wctsqp
+git checkout main
 cd Image_Recognition
 ```
 
