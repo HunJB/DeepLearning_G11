@@ -1,15 +1,16 @@
-"""4순위(앞부분): 몸 특징점 인식 (F3)
+"""4순위: 몸 특징점 인식 (F3의 바탕)
 
-MediaPipe Pose Landmarker로 몸 특징점 33개를 얻고, 자세 판정에 쓰는 지표 두 개를 구한다.
-  - shoulder_tilt: 어깨선 각도(도). 3b 어깨·몸 기울어짐
-  - neck_ratio   : 귀-어깨 높이 ÷ 어깨너비, 어깨선 기준. 3a 구부정·거북목(기준보다 줄면 구부정)
-귀·어깨가 잘 안 보이거나 화면 밖에 있는 프레임은 판정하지 않는다(None).
+MediaPipe Pose Landmarker(lite)로 몸 특징점 33개를 얻고,
+어깨선 각도(3b)와 귀-어깨 높이 비율(3a, 구부정 지표)을 구한다.
+여러 명이 보이면 어깨너비가 가장 큰 사람을 사용자로 고른다.
+귀·어깨가 잘 안 보이면 None을 돌려준다(판정하지 않는다).
 
-이 파일을 직접 실행하면 노트북 웹캠으로 지표를 확인한다. 영상·사진은 저장하지 않는다(F10).
+이 파일을 직접 실행하면 노트북 웹캠으로 확인한다. 영상·사진은 저장하지 않는다(F10).
 
 모델 파일: models/pose_landmarker_lite.task
 """
 import math
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -18,33 +19,29 @@ import mediapipe as mp
 import numpy as np
 from mediapipe.tasks.python import BaseOptions, vision
 
-from camera import Camera
+from camera import open_camera
 
 MODEL_PATH = Path(__file__).parent / "models" / "pose_landmarker_lite.task"
 L_EAR, R_EAR, L_SHOULDER, R_SHOULDER = 7, 8, 11, 12
-MIN_VISIBILITY = 0.5  # 귀·어깨 점의 가시성 점수가 이보다 낮으면 판정하지 않는다
+MIN_VISIBILITY = 0.5  # 귀·어깨의 visibility가 이보다 낮으면 판정하지 않는다
 
 
 @dataclass
 class PoseResult:
-    shoulder_tilt: float   # 어깨선 각도(도). 0이면 수평
-    neck_ratio: float      # 귀-어깨 높이 ÷ 어깨너비(어깨선 기준)
-    landmarks: np.ndarray  # (33, 2) 픽셀 좌표
+    shoulder_tilt: float   # 어깨선 각도(도). +면 화면 오른쪽 어깨가 낮다
+    neck_ratio: float      # 귀-어깨 높이 ÷ 어깨너비(어깨선 기준). 구부정하면 줄어든다
     shoulder_px: float     # 어깨너비(픽셀)
+    landmarks: np.ndarray  # (33, 2) 픽셀
 
 
-def shoulder_tilt_deg(ls, rs):
-    """어깨선 각도. 좌우가 뒤집힌(거울) 영상이어도 같은 값이 나오도록 -90~90도로 맞춘다."""
-    a = math.degrees(math.atan2(ls[1] - rs[1], ls[0] - rs[0]))
-    if a > 90:
-        a -= 180
-    elif a < -90:
-        a += 180
-    return a
+def shoulder_tilt_deg(a, b):
+    """두 어깨(픽셀) → 어깨선 각도. 화면 왼쪽 어깨에서 오른쪽 어깨로 잰다(좌우 반전 영상에도 같은 의미)."""
+    left, right = (a, b) if a[0] <= b[0] else (b, a)
+    return math.degrees(math.atan2(right[1] - left[1], right[0] - left[0]))
 
 
 def neck_ratio(ls, rs, le, re):
-    """귀-어깨 높이 ÷ 어깨너비. 높이는 어깨선에 수직인 방향으로 재서 몸 기울기 영향을 줄인다(문서 3.2)."""
+    """귀-어깨 높이 ÷ 어깨너비, 어깨선에 수직인 방향으로 잰다(몸 기울기 보정, 문서 3.2)."""
     s, e = (ls + rs) / 2, (le + re) / 2
     sw = np.linalg.norm(ls - rs)
     u = (ls - rs) / sw
@@ -55,10 +52,11 @@ def neck_ratio(ls, rs, le, re):
 
 
 class PoseTracker:
-    def __init__(self, model_path=MODEL_PATH):
+    def __init__(self, model_path=MODEL_PATH, max_poses=3):
         options = vision.PoseLandmarkerOptions(
             base_options=BaseOptions(model_asset_path=str(model_path)),
             running_mode=vision.RunningMode.VIDEO,
+            num_poses=max_poses,  # 여러 명 중 가장 큰 사람을 고르려고 1보다 크게 둔다
         )
         self._landmarker = vision.PoseLandmarker.create_from_options(options)
 
@@ -71,51 +69,54 @@ class PoseTracker:
         if not result.pose_landmarks:
             return None
 
-        lms = result.pose_landmarks[0]
-        key = [lms[i] for i in (L_EAR, R_EAR, L_SHOULDER, R_SHOULDER)]
-        if min(p.visibility for p in key) < MIN_VISIBILITY:
+        people = [np.array([(p.x * w, p.y * h) for p in lms]) for lms in result.pose_landmarks]
+        i = max(range(len(people)),
+                key=lambda k: np.linalg.norm(people[k][L_SHOULDER] - people[k][R_SHOULDER]))
+        if min(result.pose_landmarks[i][k].visibility for k in (L_EAR, R_EAR, L_SHOULDER, R_SHOULDER)) < MIN_VISIBILITY:
             return None
-        # 화면 밖으로 나간 점도 위치를 추정해 채우고 가시성 점수가 높게 나올 때가 있다(웹캠에서 확인). 화면 안만 쓴다
-        if not all(0.0 <= p.x <= 1.0 and 0.0 <= p.y <= 1.0 for p in key):
-            return None
-        pts = np.array([(p.x * w, p.y * h) for p in lms])
+        pts = people[i]
         ls, rs, le, re = pts[L_SHOULDER], pts[R_SHOULDER], pts[L_EAR], pts[R_EAR]
         return PoseResult(
             shoulder_tilt=shoulder_tilt_deg(ls, rs),
             neck_ratio=neck_ratio(ls, rs, le, re),
-            landmarks=pts,
             shoulder_px=float(np.linalg.norm(ls - rs)),
+            landmarks=pts,
         )
 
     def close(self):
         self._landmarker.close()
 
 
+def draw(frame, pose):
+    """어깨선과 귀를 그린다."""
+    p = pose.landmarks.astype(int)
+    cv2.line(frame, tuple(p[L_SHOULDER]), tuple(p[R_SHOULDER]), (0, 255, 0), 2)
+    for k in (L_EAR, R_EAR):
+        cv2.circle(frame, tuple(p[k]), 4, (0, 255, 0), -1)
+
+
 def main():
-    cam = Camera()
+    cap, _ = open_camera()  # 시연 입력: 노트북 웹캠(camera.py)
     tracker = PoseTracker()
-    prev = None
+    t0 = prev = time.monotonic()
     try:
         while True:
-            got = cam.read()
-            if got is None:
+            ok, frame = cap.read()
+            if not ok:
                 break
-            frame, now = got
-            pose = tracker.detect(frame, now * 1000)
-            fps = 0.0 if prev is None else 1.0 / max(now - prev, 1e-6)
+            now = time.monotonic()
+            pose = tracker.detect(frame, (now - t0) * 1000)
+            fps = 1.0 / max(now - prev, 1e-6)
             prev = now
 
             if pose is None:
-                lines = ["no pose (ears/shoulders not visible)"]
+                lines = ["no body (ears/shoulders)"]
             else:
-                for i in (L_EAR, R_EAR, L_SHOULDER, R_SHOULDER):
-                    cv2.circle(frame, tuple(pose.landmarks[i].astype(int)), 5, (0, 255, 0), -1)
-                cv2.line(frame, tuple(pose.landmarks[L_SHOULDER].astype(int)),
-                         tuple(pose.landmarks[R_SHOULDER].astype(int)), (0, 255, 0), 2)
-                lines = [f"tilt  {pose.shoulder_tilt:+6.1f} deg",
-                         f"neck  {pose.neck_ratio:6.3f}",
-                         f"shoulder {pose.shoulder_px:5.0f} px"]
-            lines.append(f"fps   {fps:5.1f}")
+                draw(frame, pose)
+                lines = [f"shoulder tilt {pose.shoulder_tilt:+5.1f}",
+                         f"neck ratio    {pose.neck_ratio:5.3f}",
+                         f"shoulder      {pose.shoulder_px:5.0f} px"]
+            lines.append(f"fps {fps:5.1f}")
             for k, text in enumerate(lines):
                 cv2.putText(frame, text, (10, 25 + 25 * k), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2)
 
@@ -123,7 +124,7 @@ def main():
             if cv2.waitKey(1) & 0xFF == ord("q"):
                 break
     finally:
-        cam.close()
+        cap.release()
         tracker.close()
         cv2.destroyAllWindows()
 

@@ -1,111 +1,97 @@
-"""events.py(6순위 오탐 막기) 시험. 합성 시계열로 각 장치가 의도대로 동작하는지 본다.
-실행: python test_events.py
-실제 사람·카메라 값으로 한 시험이 아니다. 문턱 조정은 녹화 시험(문서 6장)으로 한다.
-"""
+"""events.py(오탐 막기, F8) 시험. 실행: pytest test_events.py (웹캠 불필요)"""
 from types import SimpleNamespace
 
-import numpy as np
+import pytest
 
+import gaze
 from baseline import Baseline
-from events import (ENTER, LEAVE, EventDetector, EventMonitor, MovingAverage, ReactionGate)
-from posture import SLOUCH_DROP
+from events import Episodes, ReactionGate, Smoother
+from gaze import AWAY, DOWN, ROBOT, GazeJudge
 
-FPS = 20
-
-
-def run(levels_fn, duration_s, hold_s=3.0):
-    """levels_fn(t) → 이번 프레임의 나쁨 정도(None = 안 보임). (phase, 발생 시각, 시작 시각) 목록."""
-    ma, det, out = MovingAverage(), EventDetector(hold_s), []
-    for i in range(int(duration_s * FPS)):
-        t = i / FPS
-        r = det.update(ma.update(levels_fn(t), t), t)
-        if r:
-            out.append((r, t, det.start_t))
-    return out
+FPS = 15
 
 
-def test_noise_and_spikes_make_no_event():
-    # 바른 자세 2분: 프레임마다 흔들리고(일부 프레임은 문턱을 넘는다), 3초마다 한 프레임씩 크게 튀고, 가끔 0.3초 놓친다
-    rng = np.random.default_rng(0)
-    noise = rng.normal(0.3, 0.35, 120 * FPS)
-
-    def lv(t):
-        i = int(round(t * FPS))
-        if i % (3 * FPS) == 0:
-            return 3.0
-        if i % (10 * FPS) < 6:
-            return None
-        return noise[i]
-    frames_over = sum(1 for i in range(120 * FPS) if (lv(i / FPS) or 0) >= ENTER)
-    events = run(lv, 120)
-    print(f"  바른 자세 2분: 문턱을 넘은 프레임 {frames_over}개 → 이벤트 {len(events)}개")
-    assert frames_over > 50  # 프레임 하나로 판정했다면 오탐이 많았을 조건이다
-    assert events == []
+def test_smoother_moving_average_and_window():
+    sm = Smoother(("a",), window_s=1.0)
+    obj = SimpleNamespace(a=0.0, b="keep")
+    assert sm.update(obj, 0.0).a == 0.0
+    out = sm.update(SimpleNamespace(a=10.0, b="keep"), 0.5)
+    assert out.a == 5.0 and out.b == "keep"
+    assert sm.update(None, 0.7) is None                     # 안 보인 프레임은 평균에 넣지 않는다
+    assert sm.update(SimpleNamespace(a=20.0, b=""), 1.2).a == 15.0  # 0.0초 값은 1초가 지나 빠진다
+    assert obj.a == 0.0                                     # 원본은 바꾸지 않는다
 
 
-def test_sustained_bad_fires_within_hold_plus_1s():
-    events = run(lambda t: 1.5 if 10 <= t < 16 else 0.2, 25)
-    (p1, fire, start), (p2, end, _) = events
-    print(f"  10~16초 나쁜 자세: 시작 판정 {fire:.2f}초(시작 시각 {start:.2f}), 끝 판정 {end:.2f}초")
-    assert p1 == "start" and p2 == "end"
-    assert 13.0 <= fire <= 14.0  # 문서 기준: 지속 시간(3초) + 1초 이내
-    assert 16.0 <= end <= 17.0
+def test_episodes_count_only_long_enough():
+    ep = Episodes(min_s=3.0)
+    out = [ep.update(on, t) for t, on in [(0, True), (2.0, False), (5, True), (8, True), (8.5, True), (9, False), (10, True)]]
+    assert out == [None, None, None, "start", None, "end", None]  # 3초를 넘은 순간 한 번, 끝날 때 한 번(2초 구간은 없음)
+    assert ep.done == [(5, 4)]
+    assert ep.all(12.0) == [(5, 4)]
+    assert ep.all(13.5) == [(5, 4), (10, 3.5)]
 
 
-def test_shorter_than_hold_makes_no_event():
-    assert run(lambda t: 1.5 if 10 <= t < 12.5 else 0.2, 20) == []
-
-
-def test_hysteresis_keeps_event_between_leave_and_enter():
-    # 시작한 뒤 문턱 사이(LEAVE < 0.8 < ENTER)에 있으면 끝나지 않고, LEAVE 아래로 가야 끝난다
-    assert LEAVE < 0.8 < ENTER
-    events = run(lambda t: 1.5 if 5 <= t < 10 else (0.8 if t < 15 else 0.2), 20)
-    assert [p for p, _, _ in events] == ["start", "end"]
-    assert events[1][1] >= 15.0
-
-
-def test_lost_view_restarts_hold():
-    # 나쁜 자세 2초 → 1.5초 안 보임 → 나쁜 자세 2초: 이어서 3초가 안 되므로 이벤트 없음
-    def lv(t):
-        if 5 <= t < 7 or 8.5 <= t < 10.5:
-            return 1.5
-        if 7 <= t < 8.5:
-            return None
-        return 0.2
-    assert run(lv, 15) == []
-
-
-def test_reaction_gate():
-    g = ReactionGate(cooldown_s=20, max_per_min=2)
+def test_gate_cooldown_per_kind():
+    g = ReactionGate(cooldown_s=20, max_per_min=10)
     assert g.allow("slouch", 0)
-    assert not g.allow("slouch", 10)     # 같은 종류 쿨다운
-    assert g.allow("tilt", 11)
-    assert not g.allow("head_down", 12)  # 1분에 2회 상한
-    assert g.allow("head_down", 61)      # 첫 리액션이 1분 창을 벗어남
-    assert g.allow("slouch", 75)         # 쿨다운도 끝남
+    assert not g.allow("slouch", 19.9)
+    assert g.allow("tilt", 5)  # 다른 종류는 쿨다운과 상관없다
+    assert g.allow("slouch", 20)
 
 
-def test_monitor_end_to_end():
-    # 기준 등록 → 바른 자세 2분(잡음) → 구부정 5초(귀-어깨 비율 20% 감소) → 바른 자세
-    base = Baseline(pitch=0.0, yaw=0.0, shoulder_tilt=0.0, neck_ratio=0.6)
-    rng = np.random.default_rng(1)
-    mon, got = EventMonitor(base), []
-    for i in range(130 * FPS):
-        t = i / FPS
-        drop = 0.20 if 120 <= t < 125 else rng.normal(0.0, 0.05)
-        posture = SimpleNamespace(slouch_drop=drop, tilt_delta=rng.normal(0, 2.0))
-        face = SimpleNamespace(pitch=rng.normal(0, 4.0), yaw=rng.normal(0, 5.0))
-        got += mon.update(face, posture, t)
-    print(f"  통합: {got}")
-    assert [(e["type"], e["phase"]) for e in got] == [("slouch", "start"), ("slouch", "end")]
-    assert got[0]["react"] is True
-    assert mon.events == [{"type": "slouch", "t": got[0]["t"], "dur": got[1]["dur"]}]
-    assert 0.20 / SLOUCH_DROP >= ENTER
+def test_gate_max_per_minute():
+    g = ReactionGate(cooldown_s=0, max_per_min=2)
+    assert g.allow("a", 0) and g.allow("b", 10)
+    assert not g.allow("c", 30)   # 1분 안에 3번째
+    assert g.allow("c", 60.0)     # 0초 리액션이 1분 지나 빠진다
+    assert not g.allow("d", 65)
 
 
-if __name__ == "__main__":
-    tests = [v for k, v in list(globals().items()) if k.startswith("test_")]
-    for fn in tests:
-        print(fn.__name__)
-        fn()
-    print(f"통과 {len(tests)}/{len(tests)}")
+def test_blocked_reaction_does_not_start_cooldown():
+    g = ReactionGate(cooldown_s=20, max_per_min=1)
+    assert g.allow("a", 0)
+    assert not g.allow("b", 10)   # 분당 상한으로 막힘
+    assert g.allow("b", 61)       # 막힌 것은 쿨다운을 시작하지 않는다
+
+
+# --- 시선 판정에 붙은 F8 ---
+
+def face(pitch=0.0, yaw=0.0):
+    return SimpleNamespace(pitch=pitch, yaw=yaw, iod_px=30.0)
+
+
+def test_gaze_hysteresis():
+    base = Baseline()
+    assert gaze.classify(face(yaw=16), base) == AWAY
+    assert gaze.classify(face(yaw=16), base, prev=ROBOT) == ROBOT        # 나가려면 18도를 넘어야 한다
+    assert gaze.classify(face(yaw=19), base, prev=ROBOT) == AWAY
+    assert gaze.classify(face(pitch=13 * gaze.PITCH_DOWN_SIGN), base, prev=DOWN) == DOWN
+    assert gaze.classify(face(pitch=11 * gaze.PITCH_DOWN_SIGN), base, prev=DOWN) == ROBOT
+
+
+def test_gaze_away_episode_and_started():
+    # 5초 로봇 → 1초 딴 데(짧아서 안 셈) → 5초 로봇 → 4초 딴 데 → 로봇
+    yaws = [0] * (5 * FPS) + [40] * FPS + [0] * (5 * FPS) + [40] * (4 * FPS) + [0] * (3 * FPS)
+    judge, started = GazeJudge(), []
+    for k, y in enumerate(yaws):
+        judge.update(face(yaw=y), k / FPS)
+        started += judge.started
+    s = judge.summary()
+    assert s["away_count"] == 1 and s["away_total_s"] == pytest.approx(4.0, abs=0.5)
+    assert started == [AWAY]
+
+
+def test_episodes_short_gap_keeps_episode():
+    # 안 보이는 프레임(None)이 1초 이하로 끼어도 구간은 하나다(놓친 프레임 때문에 여러 번 세지 않는다)
+    ep = Episodes(min_s=3.0, gap_s=1.0)
+    out = [ep.update(on, t) for t, on in [(0, True), (1, True), (1.5, None), (2, True), (3, True), (3.5, None), (4, True), (6, False)]]
+    assert out == [None, None, None, None, "start", None, None, "end"]
+    assert ep.done == [(0, 6)]
+
+
+def test_episodes_long_gap_ends_at_last_seen():
+    # 1초 넘게 안 보이면 마지막으로 보인 시각에 끝난 것으로 본다
+    ep = Episodes(min_s=3.0, gap_s=1.0)
+    out = [ep.update(on, t) for t, on in [(0, True), (4, True), (4.5, None), (5.5, None), (6, True)]]
+    assert out == [None, "start", None, "end", None]
+    assert ep.done == [(0, 4)] and ep.since == 6
