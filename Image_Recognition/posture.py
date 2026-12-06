@@ -18,6 +18,7 @@ import time
 import cv2
 
 from baseline import BaselineRecorder
+from camera import DISTANCE_HINT, open_camera
 from events import Episodes, Smoother
 from face_tracker import FaceTracker
 from pose_tracker import PoseTracker, draw
@@ -98,9 +99,7 @@ class PostureJudge:
 
 
 def main():
-    cap = cv2.VideoCapture(0)  # 임시 입력: 노트북 웹캠
-    if not cap.isOpened():
-        raise SystemExit("웹캠을 열 수 없습니다.")
+    cap, _ = open_camera()  # 시연 입력: 노트북 웹캠(camera.py)
     face_tracker, pose_tracker = FaceTracker(), PoseTracker()  # 등록에 얼굴(시선 기준)도 쓴다
     judge, msg = None, ""
     recorder = BaselineRecorder(with_pose=True)  # 시작하자마자 기준 자세를 등록한다
@@ -128,7 +127,7 @@ def main():
                         msg = f"baseline failed: {err}"
                     recorder = None
                 lines = [f"REGISTERING {recorder.remaining_s(t):.1f}s" if recorder else msg,
-                         "sit straight, look at the robot"]
+                         "sit straight, look at the robot", DISTANCE_HINT]
             elif judge is None:
                 lines = [msg]
             else:

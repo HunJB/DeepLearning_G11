@@ -43,7 +43,7 @@ def test_fails_when_face_missing():
     faces = steady(N)
     for k in range(0, N, 3):  # 1/3 프레임에서 얼굴이 안 보임
         faces[k] = None
-    assert record(faces) == (None, "face not visible enough")
+    assert record(faces) == (None, "face not visible: face the laptop, within ~1 m")
 
 
 def test_fails_when_too_far():

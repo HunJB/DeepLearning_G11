@@ -4,7 +4,7 @@ MediaPipe Face Landmarker로 얼굴 특징점 478개와 얼굴 변환 행렬을 
 그 행렬에서 숙임(pitch)·좌우 돌림(yaw)·기울임(roll) 각도를 구한다.
 여러 명이 보이면 가장 큰 얼굴을 사용자로 고른다.
 
-카메라 입력(1단계)이 아직 없어서, 이 파일을 직접 실행하면 노트북 웹캠으로 확인한다.
+이 파일을 직접 실행하면 노트북 웹캠(시연 입력, camera.py)으로 확인한다.
 영상·사진은 저장하지 않는다(F10).
 
 모델 파일: models/face_landmarker.task
@@ -18,6 +18,8 @@ import cv2
 import mediapipe as mp
 import numpy as np
 from mediapipe.tasks.python import BaseOptions, vision
+
+from camera import open_camera
 
 MODEL_PATH = Path(__file__).parent / "models" / "face_landmarker.task"
 LEFT_IRIS, RIGHT_IRIS = 468, 473  # 홍채 중심
@@ -78,9 +80,7 @@ class FaceTracker:
 
 
 def main():
-    cap = cv2.VideoCapture(0)  # 임시 입력: 노트북 웹캠. 1단계(로봇 카메라)가 되면 바꾼다
-    if not cap.isOpened():
-        raise SystemExit("웹캠을 열 수 없습니다.")
+    cap, _ = open_camera()  # 시연 입력: 노트북 웹캠(camera.py)
     tracker = FaceTracker()
     t0 = prev = time.monotonic()
     try:

@@ -18,6 +18,7 @@ import time
 import cv2
 
 from baseline import BaselineRecorder
+from camera import DISTANCE_HINT, open_camera
 from events import ReactionGate
 from export import event_message, llm_text, summary_json
 from face_tracker import FaceTracker
@@ -69,19 +70,18 @@ def main():
     ap.add_argument("--out", help="발표 후 요약과 LLM 글을 저장할 JSON 파일")
     args = ap.parse_args()
 
-    cap = cv2.VideoCapture(0)  # 임시 입력: 노트북 웹캠
-    if not cap.isOpened():
-        raise SystemExit("웹캠을 열 수 없습니다.")
+    cap, _ = open_camera()  # 시연 입력: 노트북 웹캠(camera.py)
     face_tracker, pose_tracker = FaceTracker(), PoseTracker()
     session, msg, react, react_t = None, "", "", -1e9
     recorder = BaselineRecorder(with_pose=True)  # 시작하자마자 기준 자세를 등록한다
-    t0 = time.monotonic()
+    t0 = prev_t = time.monotonic()
     try:
         while True:
             ok, frame = cap.read()
             if not ok:
                 break
-            t = time.monotonic() - t0
+            now = time.monotonic()
+            t, fps, prev_t = now - t0, 1.0 / max(now - prev_t, 1e-6), now  # 문서 0-1: 초당 10장 이상
             face = face_tracker.detect(frame, t * 1000)
             pose = pose_tracker.detect(frame, t * 1000)
             if pose is not None:
@@ -99,7 +99,7 @@ def main():
                         msg = f"baseline failed: {err}"
                     recorder = None
                 lines = [f"REGISTERING {recorder.remaining_s(t):.1f}s" if recorder else msg,
-                         "sit straight, look at the robot"]
+                         "sit straight, look at the robot", DISTANCE_HINT]
             elif session is None:
                 lines = [msg]
             else:
@@ -113,7 +113,7 @@ def main():
                          f"events {len(session.events)}  reactions {sum(m['react'] for m in session.events)}"]
                 if t - react_t < REACT_SHOW_S:
                     lines.append(f"REACT: {react}")
-            lines.append("b: set baseline  q: quit")
+            lines += [f"fps {fps:4.1f}", "b: set baseline  q: quit"]
             for k, text in enumerate(lines):
                 cv2.putText(frame, text, (10, 25 + 25 * k), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2)
 

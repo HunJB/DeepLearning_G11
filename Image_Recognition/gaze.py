@@ -16,6 +16,7 @@ import time
 import cv2
 
 from baseline import Baseline, BaselineRecorder
+from camera import open_camera
 from events import Episodes, Smoother
 from face_tracker import FaceTracker
 
@@ -92,9 +93,7 @@ class GazeJudge:
 
 
 def main():
-    cap = cv2.VideoCapture(0)  # 임시 입력: 노트북 웹캠
-    if not cap.isOpened():
-        raise SystemExit("웹캠을 열 수 없습니다.")
+    cap, _ = open_camera()  # 시연 입력: 노트북 웹캠(camera.py)
     tracker, judge = FaceTracker(), GazeJudge()
     t0 = time.monotonic()
     face = None

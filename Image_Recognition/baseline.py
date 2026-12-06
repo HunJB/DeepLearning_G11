@@ -63,7 +63,7 @@ class BaselineRecorder:
     def result(self):
         """(Baseline, None) 또는 (None, 실패 이유). 실패 이유는 화면 표시용 영어 문장."""
         if not self.frames or len(self.faces) / self.frames < MIN_VISIBLE_RATIO:
-            return None, "face not visible enough"
+            return None, "face not visible: face the laptop, within ~1 m"
         if np.median([f.iod_px for f in self.faces]) < MIN_IOD_FOR_ANGLES:
             return None, "too far from camera"
         pitch = np.array([f.pitch for f in self.faces])
@@ -75,7 +75,7 @@ class BaselineRecorder:
             return base, None
 
         if len(self.poses) / self.frames < MIN_VISIBLE_RATIO:
-            return None, "body not visible enough"
+            return None, "shoulders not visible: move back (0.8-1 m)"
         tilt = np.array([p.shoulder_tilt for p in self.poses])
         neck = np.array([p.neck_ratio for p in self.poses])
         if tilt.std() > MAX_STD_DEG or neck.std() > MAX_NECK_CV * np.median(neck):

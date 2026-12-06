@@ -19,6 +19,8 @@ import mediapipe as mp
 import numpy as np
 from mediapipe.tasks.python import BaseOptions, vision
 
+from camera import open_camera
+
 MODEL_PATH = Path(__file__).parent / "models" / "pose_landmarker_lite.task"
 L_EAR, R_EAR, L_SHOULDER, R_SHOULDER = 7, 8, 11, 12
 MIN_VISIBILITY = 0.5  # 귀·어깨의 visibility가 이보다 낮으면 판정하지 않는다
@@ -94,9 +96,7 @@ def draw(frame, pose):
 
 
 def main():
-    cap = cv2.VideoCapture(0)  # 임시 입력: 노트북 웹캠. 1단계(로봇 카메라)가 되면 바꾼다
-    if not cap.isOpened():
-        raise SystemExit("웹캠을 열 수 없습니다.")
+    cap, _ = open_camera()  # 시연 입력: 노트북 웹캠(camera.py)
     tracker = PoseTracker()
     t0 = prev = time.monotonic()
     try:

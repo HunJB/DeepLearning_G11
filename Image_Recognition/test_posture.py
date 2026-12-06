@@ -129,7 +129,7 @@ def test_register_without_pose_ignores_body():
 
 
 @pytest.mark.parametrize("poses, reason", [
-    ([None] * N, "body not visible enough"),
+    ([None] * N, "shoulders not visible: move back (0.8-1 m)"),
     ([pose(neck=n) for n in np.linspace(0.5, 0.7, N)], "body moved: hold still"),
     ([pose(tilt=10.0)] * N, "shoulders tilted: sit straight"),
 ])
