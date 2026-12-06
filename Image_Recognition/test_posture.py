@@ -7,7 +7,7 @@ import pytest
 
 from baseline import Baseline, BaselineRecorder, REGISTER_S
 from pose_tracker import neck_ratio, shoulder_tilt_deg
-from posture import SLOUCH, TILT, Episodes, PostureJudge, classify
+from posture import SLOUCH, TILT, PostureJudge, classify
 
 FPS = 15
 N = int(REGISTER_S * FPS) + 1
@@ -52,15 +52,6 @@ def test_classify_thresholds():
     assert classify(pose(tilt=1.0 - 9.0, neck=0.45), BASE) == {SLOUCH, TILT}
 
 
-def test_episodes_count_only_long_enough():
-    ep = Episodes(min_s=3.0)
-    for t, on in [(0, True), (2.0, False), (5, True), (9, False), (10, True)]:  # 2초, 4초, 진행 중
-        ep.update(on, t)
-    assert ep.done == [(5, 4)]
-    assert ep.all(12.0) == [(5, 4)]
-    assert ep.all(13.5) == [(5, 4), (10, 3.5)]
-
-
 def run(judge, poses):
     return [judge.update(p, k / FPS) for k, p in enumerate(poses)]
 
@@ -80,12 +71,36 @@ def test_slouch_and_tilt_episodes():
     seq = [pose()] * (10 * FPS) + [pose(neck=0.45)] * (5 * FPS) + [pose()] * (5 * FPS) \
         + [pose(tilt=12.0)] * (2 * FPS) + [pose()] * (5 * FPS) + [None] * FPS
     judge = PostureJudge(BASE)
-    run(judge, seq)
+    started = []
+    for k, p in enumerate(seq):
+        judge.update(p, k / FPS)
+        started += [(kind, k / FPS) for kind in judge.started]
     s = judge.summary()
-    assert s["slouch_count"] == 1 and s["slouch_events"][0]["t"] == 10.0 and s["slouch_events"][0]["dur"] == 5.0
+    # 1초 이동 평균 때문에 시작은 1초 안에서 늦어지고, 길이는 거의 그대로다
+    assert s["slouch_count"] == 1
+    assert 10.0 <= s["slouch_events"][0]["t"] < 11.0 and s["slouch_events"][0]["dur"] == pytest.approx(5.0, abs=0.5)
     assert s["tilt_count"] == 0
     assert s["visible_s"] == pytest.approx(27.0)
-    assert s["good_ratio"] == pytest.approx(20 / 27)
+    assert s["good_ratio"] == pytest.approx(20 / 27, abs=0.03)
+    # 리액션 후보는 구부정이 3초를 넘은 순간 한 번만 나온다
+    assert len(started) == 1 and started[0][0] == SLOUCH
+    assert started[0][1] == pytest.approx(s["slouch_events"][0]["t"] + 3.0, abs=0.1)
+
+
+def test_hysteresis_keeps_one_episode_near_threshold():
+    # 구부정 문턱(15% 감소) 근처에서 값이 오르내려도(감소 11~19%) 한 번 들어가면 나옴 문턱(8%) 전까지 이어진다
+    rng = np.random.default_rng(2)
+    seq = [pose()] * (5 * FPS) + [pose(neck=0.60 * (1 - 0.15 + rng.uniform(-0.04, 0.04))) for _ in range(20 * FPS)]
+    judge = PostureJudge(BASE)
+    run(judge, seq)
+    assert judge.summary()["slouch_count"] == 1
+
+
+def test_classify_leave_threshold():
+    assert classify(pose(neck=0.60 * 0.90), BASE, prev={SLOUCH}) == {SLOUCH}   # 10% 감소: 나오지 않음
+    assert classify(pose(neck=0.60 * 0.95), BASE, prev={SLOUCH}) == set()      # 5% 감소: 나옴
+    assert classify(pose(tilt=1.0 + 6.0), BASE, prev={TILT}) == {TILT}
+    assert classify(pose(tilt=1.0 + 4.0), BASE, prev={TILT}) == set()
 
 
 def test_judge_requires_pose_baseline():

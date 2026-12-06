@@ -2,12 +2,14 @@
 
 pose_tracker.py의 값을 기준 자세(baseline.py, with_pose=True로 등록)와 비교해
 프레임마다 자세 문제를 정한다. 두 문제가 함께 나올 수 있다.
-  - slouch: 귀-어깨 비율이 기준보다 SLOUCH_DROP 이상 줄었다(3a, 구부정·거북목)
-  - tilt  : 어깨선 각도가 기준과 TILT_DEG 이상 다르다(3b, 어깨·몸 기울어짐)
+  - slouch: 귀-어깨 비율이 기준보다 SLOUCH_DROP 이상 줄었다(3a, 구부정·거북목).
+            구부정 상태에서 나오려면 SLOUCH_LEAVE_DROP 안으로 돌아와야 한다
+  - tilt  : 어깨선 각도가 기준과 TILT_DEG 이상 다르다(3b, 어깨·몸 기울어짐).
+            나오려면 TILT_LEAVE_DEG 안으로 돌아와야 한다
 문제가 POSTURE_MIN_S 이상 이어지면 1회로 센다. 몸이 안 보이는 프레임은 판정하지 않는다.
+오탐 막기(F8, events.py): 값은 1초 이동 평균으로 판정한다. 위의 들어감/나옴 문턱 분리도 F8이다.
 
 정면 카메라는 앞뒤(깊이)를 못 보므로 구부정은 "기준 대비 변화"로만 판정한다(문서 F3).
-이동 평균·쿨다운 같은 오탐 막기는 6순위(F8)에서 더한다.
 
 이 파일을 직접 실행하면 노트북 웹캠으로 확인한다. 시작하자마자 기준 자세를 등록하고, 'b' 키로 다시 등록한다.
 """
@@ -16,48 +18,29 @@ import time
 import cv2
 
 from baseline import BaselineRecorder
+from events import Episodes, Smoother
 from face_tracker import FaceTracker
 from pose_tracker import PoseTracker, draw
 
 # 초깃값. 녹화 시험(문서 6장)으로 조정한다.
 SLOUCH_DROP = 0.15    # 귀-어깨 비율이 기준보다 15% 이상 줄면 구부정(문서 3.2: 기울기만으로도 약 8% 흔들림)
+SLOUCH_LEAVE_DROP = 0.08  # 구부정에서 나오는 문턱(문서 F8: 들어감 -15%, 나옴 -8%)
 TILT_DEG = 8.0        # 어깨선이 기준과 이 각도 이상 다르면 기울어짐(측정 오차 약 2도)
+TILT_LEAVE_DEG = 5.0  # 기울어짐에서 나오는 문턱
 POSTURE_MIN_S = 3.0   # 이 시간 이상 이어진 문제만 1회로 센다(문서 F8: 구부정 3초)
 
 SLOUCH, TILT = "slouch", "tilt"
 
 
-def classify(pose, base):
-    """이번 프레임의 자세 문제 집합. 비어 있으면 바른 자세."""
+def classify(pose, base, prev=frozenset()):
+    """이번 프레임의 자세 문제 집합. 비어 있으면 바른 자세. prev: 직전 문제 집합(나옴 문턱에 쓴다)."""
     problems = set()
-    if pose.neck_ratio <= base.neck_ratio * (1 - SLOUCH_DROP):
+    drop = SLOUCH_LEAVE_DROP if SLOUCH in prev else SLOUCH_DROP
+    if pose.neck_ratio <= base.neck_ratio * (1 - drop):
         problems.add(SLOUCH)
-    if abs(pose.shoulder_tilt - base.shoulder_tilt) >= TILT_DEG:
+    if abs(pose.shoulder_tilt - base.shoulder_tilt) >= (TILT_LEAVE_DEG if TILT in prev else TILT_DEG):
         problems.add(TILT)
     return problems
-
-
-class Episodes:
-    """조건이 min_s 이상 이어진 구간을 (시작, 지속)으로 모은다. 조건이 끊기거나 몸이 안 보이면 구간이 끝난다."""
-
-    def __init__(self, min_s=POSTURE_MIN_S):
-        self.min_s = min_s
-        self.since = None
-        self.done = []
-
-    def update(self, on, t):
-        if on and self.since is None:
-            self.since = t
-        elif not on and self.since is not None:
-            if t - self.since >= self.min_s:
-                self.done.append((self.since, t - self.since))
-            self.since = None
-
-    def all(self, t_last):
-        """끝난 구간 + 아직 이어지는 구간(min_s 이상이면)."""
-        if self.since is not None and t_last - self.since >= self.min_s:
-            return self.done + [(self.since, t_last - self.since)]
-        return list(self.done)
 
 
 class PostureJudge:
@@ -71,10 +54,14 @@ class PostureJudge:
         self.good_s = 0.0        # 그중 바른 자세 시간
         self.tilt_sum = 0.0      # 기준 대비 어깨선 각도 차이(절댓값) × 시간
         self.last_tilt = None
-        self.episodes = {SLOUCH: Episodes(), TILT: Episodes()}
+        self.smoother = Smoother(("shoulder_tilt", "neck_ratio"))
+        self.prev = frozenset()  # 마지막으로 몸이 보였을 때의 문제 집합(문턱 분리용)
+        self.episodes = {SLOUCH: Episodes(POSTURE_MIN_S), TILT: Episodes(POSTURE_MIN_S)}
+        self.started = []        # 이번 프레임에 사건이 된 종류(리액션 후보)
 
     def update(self, pose, t):
-        """pose: PoseResult 또는 None, t: 초. 이번 프레임의 문제 집합을 돌려준다(몸이 안 보이면 None)."""
+        """pose: PoseResult 또는 None, t: 초. 이번 프레임의 문제 집합을 돌려준다(몸이 안 보이면 None).
+        로봇이 움직이는 동안에는 None을 넘긴다(무효 구간)."""
         if self.problems is not None:  # 직전 프레임부터 지금까지의 시간을 직전 상태에 넣는다
             dt = t - self.last_t
             self.visible_s += dt
@@ -82,11 +69,14 @@ class PostureJudge:
             if not self.problems:
                 self.good_s += dt
 
-        problems = None if pose is None else classify(pose, self.base)
-        for kind, ep in self.episodes.items():
-            ep.update(problems is not None and kind in problems, t)
+        pose = self.smoother.update(pose, t)
+        problems = None if pose is None else classify(pose, self.base, self.prev)
+        self.started = [kind for kind, ep in self.episodes.items()
+                        if ep.update(problems is not None and kind in problems, t) == "start"]
 
         self.problems, self.last_t = problems, t
+        if problems is not None:
+            self.prev = frozenset(problems)
         self.last_tilt = None if pose is None else abs(pose.shoulder_tilt - self.base.shoulder_tilt)
         return problems
 

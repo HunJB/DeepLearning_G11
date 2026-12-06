@@ -4,8 +4,9 @@
 프레임마다 시선 상태를 정한다.
   - robot: 로봇을 본다 (5a, 아이컨택)
   - down : 고개를 숙였다 (5b, 원고 보기). SCRIPT_MIN_S 이상 이어지면 원고 보기 1회로 센다
-  - away : 그 밖
+  - away : 그 밖. AWAY_MIN_S 이상 이어지면 시선 이탈 1회로 센다
 얼굴이 안 보이는 프레임은 판정하지 않고, 비율 계산에서도 뺀다.
+오탐 막기(F8, events.py): 각도는 1초 이동 평균으로 판정하고, 직전 상태에서 나갈 때는 HYST_DEG만큼 더 벗어나야 한다.
 
 기준 방향은 5순위(baseline.py, 기준 자세 등록)에서 채운다. 등록 전에는 (0, 0)을 쓴다.
 웹캠 확인용 실행에서는 시작하자마자 등록하고, 'b' 키로 다시 등록한다.
@@ -15,6 +16,7 @@ import time
 import cv2
 
 from baseline import Baseline, BaselineRecorder
+from events import Episodes, Smoother
 from face_tracker import FaceTracker
 
 # 초깃값. 녹화 시험(문서 6장)으로 조정한다.
@@ -22,17 +24,21 @@ EYE_CONTACT_YAW_DEG = 15    # 기준 방향에서 좌우로 이 각도 안이면
 EYE_CONTACT_PITCH_DEG = 12  # 기준 방향에서 위아래로 이 각도 안이면 로봇을 본다
 DOWN_PITCH_DEG = 15         # 기준보다 이만큼 더 숙이면 down
 SCRIPT_MIN_S = 3.0          # 이 시간 이상 이어진 down만 원고 보기로 센다
+AWAY_MIN_S = 2.0            # 이 시간 이상 이어진 away만 시선 이탈로 센다(문서 F8)
+HYST_DEG = 3.0              # 들어감/나옴 문턱 차이: 직전 상태에서 나가려면 이만큼 더 벗어나야 한다
 PITCH_DOWN_SIGN = +1        # 숙이면 pitch가 커진다(행렬 계산에서 추정). [확인 필요] 웹캠으로 반대면 -1
 
 ROBOT, DOWN, AWAY = "robot", "down", "away"
 
 
-def classify(face, base):
+def classify(face, base, prev=None):
+    """prev: 직전 상태. 직전 상태의 범위는 HYST_DEG만큼 넓혀 경계에서 상태가 깜빡이지 않게 한다."""
     dp = (face.pitch - base.pitch) * PITCH_DOWN_SIGN  # +면 기준보다 숙임
     dy = face.yaw - base.yaw
-    if dp >= DOWN_PITCH_DEG:
+    if dp >= DOWN_PITCH_DEG - (HYST_DEG if prev == DOWN else 0):
         return DOWN
-    if abs(dy) <= EYE_CONTACT_YAW_DEG and abs(dp) <= EYE_CONTACT_PITCH_DEG:
+    m = HYST_DEG if prev == ROBOT else 0
+    if abs(dy) <= EYE_CONTACT_YAW_DEG + m and abs(dp) <= EYE_CONTACT_PITCH_DEG + m:
         return ROBOT
     return AWAY
 
@@ -44,38 +50,41 @@ class GazeJudge:
         self.last_t = None
         self.visible_s = 0.0     # 얼굴이 보인 시간
         self.robot_s = 0.0       # 그중 로봇을 본 시간
-        self.down_since = None
-        self.script_reads = []   # (시작 시각, 지속 시간)
+        self.smoother = Smoother(("pitch", "yaw"))
+        self.prev = None         # 마지막으로 얼굴이 보였을 때의 상태(문턱 분리용)
+        self.episodes = {DOWN: Episodes(SCRIPT_MIN_S), AWAY: Episodes(AWAY_MIN_S)}
+        self.started = []        # 이번 프레임에 사건이 된 종류(리액션 후보)
 
     def update(self, face, t):
-        """face: FaceResult 또는 None, t: 초. 이번 프레임의 상태를 돌려준다(얼굴 없으면 None)."""
+        """face: FaceResult 또는 None, t: 초. 이번 프레임의 상태를 돌려준다(얼굴 없으면 None).
+        로봇이 움직이는 동안에는 None을 넘긴다(무효 구간)."""
         if self.state is not None:  # 직전 프레임부터 지금까지의 시간을 직전 상태에 넣는다
             dt = t - self.last_t
             self.visible_s += dt
             if self.state == ROBOT:
                 self.robot_s += dt
 
-        state = None if face is None else classify(face, self.base)
-        if state == DOWN and self.down_since is None:
-            self.down_since = t
-        elif state != DOWN and self.down_since is not None:
-            if t - self.down_since >= SCRIPT_MIN_S:
-                self.script_reads.append((self.down_since, t - self.down_since))
-            self.down_since = None
+        face = self.smoother.update(face, t)
+        state = None if face is None else classify(face, self.base, self.prev)
+        self.started = [kind for kind, ep in self.episodes.items() if ep.update(state == kind, t) == "start"]
 
         self.state, self.last_t = state, t
+        if state is not None:
+            self.prev = state
         return state
 
     def summary(self):
-        reads = list(self.script_reads)
-        if self.down_since is not None and self.last_t - self.down_since >= SCRIPT_MIN_S:
-            reads.append((self.down_since, self.last_t - self.down_since))  # 아직 숙이고 있는 중
+        reads = self.episodes[DOWN].all(self.last_t) if self.last_t is not None else []
+        aways = self.episodes[AWAY].all(self.last_t) if self.last_t is not None else []
         return {
             "robot_ratio": self.robot_s / self.visible_s if self.visible_s else None,
             "visible_s": self.visible_s,
             "script_read_count": len(reads),
             "script_read_total_s": sum(d for _, d in reads),
             "script_reads": [{"t": round(s, 1), "dur": round(d, 1)} for s, d in reads],
+            "away_count": len(aways),
+            "away_total_s": sum(d for _, d in aways),
+            "aways": [{"t": round(s, 1), "dur": round(d, 1)} for s, d in aways],
         }
 
 
