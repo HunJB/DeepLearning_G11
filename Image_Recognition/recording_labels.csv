@@ -1,0 +1,10 @@
+start,end,label
+0,30,robot
+40,50,robot
+60,70,robot
+70,80,down
+80,90,robot
+90,100,away
+100,120,robot
+120,130,down
+130,160,robot
