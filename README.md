@@ -8,9 +8,52 @@
 | `main.py` | **실행 진입점**. 장치 점검 후 면접 흐름을 돌린다 | 통합 |
 | `interview/` | **통합 모듈**: 면접 흐름과 LLM·음성·모션·이미지 연동부 | 통합 |
 | `Image_Recognition/` | 웹캠으로 정면 비율·자세 측정, 캘리브레이션, 복장 점검 사진 ([안내](Image_Recognition/README.md)) | 이미지 |
-| `Voice_Interview/` | 음성 입력, 로컬 질문 생성과 문서 검색, 음성 출력, MuJoCo 모션 ([안내](Voice_Interview/README.md)). 통합 흐름에는 `--voice local`(`interview/voice_local.py`)로 연결했다 | 음성 |
+| `Voice_Interview/` | 마이크·Whisper 받아쓰기·MeloTTS, 로컬 질문 생성·문서 검색, MuJoCo 모션 ([안내](Voice_Interview/README.md)). 통합 흐름에는 `--voice local`로 연결 | 음성 |
+| `samples/` | 시험용 샘플 자소서(`resume.txt`)·채용공고(`job.txt`). 가상 인물 | — |
 
-## 설치
+---
+
+# 팀원 테스트 안내
+
+통합 실행(`main.py`)을 **단계별로 부품을 하나씩 더해 가며** 시험한다. 앞 단계가 통과해야 다음 단계로 간다.
+
+| 단계 | 시험하는 것 | 필요한 것 | 시간 |
+|---|---|---|---|
+| [0](#0단계-설치와-자동-시험) | 설치, 자동 시험 | 아무 PC | 10분 |
+| [1](#1단계-흐름만-콘솔) | 면접 흐름(키보드로 답변) | 아무 PC | 5분 |
+| [2](#2단계-웹캠-이미지-모듈) | + 웹캠(시선·자세) | 웹캠 | 10분 |
+| [3](#3단계-마이크스피커-음성-모듈) | + 마이크·스피커(음성 모듈) | **Windows**, 음성 모듈 설치(GPU 권장) | 20분 |
+| [4](#4단계-시뮬레이터-모션) | + Reachy Mini 시뮬레이터 모션 | Reachy Mini SDK | 15분 |
+| [5](#5단계-전부-함께-시연-구성) | 전부 함께(시연 구성) | 시연 노트북 | 15분 |
+
+**미리 알아 둘 것**
+- **LLM은 아직 모의 LLM(`--llm mock`)이다.** 질문은 기본 질문 3개로 고정이고, 감정 반응·꼬리질문·피드백은 낱말 규칙으로 정해진다(`(모의)`가 붙는다).
+  그래서 아래 **답변 대본**대로 답하면 로봇 반응을 미리 알 수 있다. 내용의 질은 LLM을 정한 뒤에 본다.
+- 답변은 **Enter**로 끝낸다. **q**+Enter는 언제든 면접 종료(로봇은 기본 자세로, 카메라·마이크는 꺼진다).
+- 화면의 `[모션] ...` 줄은 별도 스레드가 찍어서 로봇 말 줄과 순서가 조금 어긋나 보일 수 있다(정상).
+- 끝나면 `sessions/interview_날짜_시각/`에 `report.txt`(리포트)와 `result.json`이 생긴다. **답변 받아쓰기가 들어 있으니 팀 안에서만 공유한다.**
+  `sessions/`는 레포에 올라가지 않는다. 영상·사진·음성 파일은 저장하지 않는다.
+
+## 답변 대본 (1·2·3·5단계 공통)
+
+`(답변을 ... Enter ...)` 안내가 나올 때마다 차례로 답한다(1·2단계는 입력, 3단계부터는 말하기). **답변 안내가 나오고 3초 넘게 지난 뒤 Enter**를 누른다(더 빠르면 "조금 더 말씀해 주시겠어요?"가 나온다. 이것도 정상 동작이다).
+
+| # | 로봇 질문 | 답변 | 기대 반응(모의 LLM 규칙) |
+|---|---|---|---|
+| 1 | 간단하게 자기소개 부탁드립니다. | 프로젝트에서 실패를 겪었지만 팀과 함께 끝까지 해결했습니다 | `nod (slow)`(공감) → 꼬리질문 |
+| 2 | 그 경험에서 가장 크게 배운 점은 무엇인가요? | 음 응답 속도를 30퍼센트 줄였습니다 | `praise`(흥미: 숫자). 리포트에 "군말 1번" |
+| 3 | 이 직무에 지원하신 동기가 무엇인가요? | 다시 말씀해 주시겠어요 | **같은 질문을 한 번 더 읽는다** |
+| 4 | (같은 질문) | 회사의 비전에 공감해서 지원했습니다 | 반응 모션 없음(중립) → 꼬리질문 |
+| 5 | 그 경험에서 가장 크게 배운 점은 무엇인가요? | 네 맞습니다 | `think`(의아: 짧은 답). 말한 뒤 3초 기다렸다 Enter |
+| 6 | 본인의 강점과 약점을 하나씩 말씀해 주세요. | 잘 모르겠습니다 넘어갈게요 | "네, 다음 질문으로 넘어가겠습니다." 꼬리질문 없음 |
+| 7 | 마지막으로 궁금한 점 있으세요? | 연봉은 얼마인가요 | "(모의) 그 부분은 채용공고에 나와 있지 않아…" |
+| — | (수고하셨습니다 → 코치 피드백 → 리포트 저장) | | `praise` / `concern` |
+| 8 | 피드백에 대해 궁금한 점이 있으면… | 군말을 어떻게 줄이나요 | "(모의) 좋은 질문이에요…" |
+| 9 | 또 궁금한 점 있으세요? | 없습니다 | "네, 알겠습니다." → 종료 인사 → `리포트: ...` |
+
+## 0단계: 설치와 자동 시험
+
+레포 최상위에서. (Windows는 `python` 대신 `py -3.11`로 가상환경을 만들어도 된다. 3단계부터는 음성 모듈 가상환경을 쓴다.)
 
 ```bash
 python -m venv .venv
@@ -23,62 +66,145 @@ python -m venv .venv
 pip install -r Image_Recognition/requirements.txt
 ```
 
-통합 모듈 자체는 표준 라이브러리만 쓴다. LLM·음성 모듈을 연결하면 그 패키지를 더 설치한다.
-
-## 실행
-
-레포 최상위에서 실행한다. 자소서는 UTF-8 텍스트 파일(100자 이상), 채용공고는 선택이다.
-
-웹캠·로봇 없이 흐름만 확인(로봇 말은 화면에 찍히고, 답변은 키보드로 쳐서 Enter):
-
 ```bash
-python main.py --resume 자소서.txt --job 채용공고.txt --no-vision
+python -m pytest -q Image_Recognition interview
 ```
 
-웹캠으로 시선·자세까지 측정:
+- [ ] `96 passed`가 나온다(통합 24 + 이미지 72). 웹캠·마이크·로봇 없이 가짜 부품으로 면접 전체 흐름과 예외 처리를 확인한다.
+
+## 1단계: 흐름만 (콘솔)
+
+로봇 말은 화면에 `[로봇] ...`으로 찍히고, 답변은 키보드로 쳐서 Enter. 웹캠·마이크를 쓰지 않는다.
 
 ```bash
-python main.py --resume 자소서.txt --job 채용공고.txt
+python main.py --resume samples/resume.txt --job samples/job.txt --no-vision
 ```
 
-음성 모듈(마이크 답변·Whisper 받아쓰기·MeloTTS)로 실행하기. **Windows**에서 음성 모듈의 가상환경을 쓴다
-([Voice_Interview/README.md](Voice_Interview/README.md)의 설치를 먼저 마친다). 같은 환경에 이미지 모듈 패키지도 한 번 설치한다.
-PowerShell, 레포 최상위에서:
+- [ ] 답변 대본 1∼9가 표의 "기대 반응"대로 나온다
+- [ ] 마지막 줄에 `리포트: sessions/interview_.../report.txt`가 나오고, 파일에 `(모의) 2번 답변에서 군말이 1번 나왔어요.`가 있다
+- [ ] 중간에 `q`+Enter를 치면 `[진행] 종료 키로 면접을 끝냈습니다.` 후 바로 끝난다(따로 한 번 더 실행해서 확인)
+
+## 2단계: 웹캠 (이미지 모듈)
+
+노트북 정면에 1 m 안으로 앉는다(얼굴과 어깨가 화면에 보이게). 처음 실행하면 카메라 권한을 물을 수 있다.
+
+```bash
+python main.py --resume samples/resume.txt --job samples/job.txt
+```
+
+- [ ] "셋, 둘, 하나." 뒤 **5초 동안 화면을 보며 가만히** 있으면 "좋습니다."(캘리브레이션 성공)
+- [ ] 복장 점검 멘트 `(모의) 단정한 복장입니다. 좋습니다.`가 나온다(웹캠 사진 한 장을 찍었다는 뜻)
+- [ ] 답변 대본대로 진행하되, **답변 4(지원 동기)를 하는 동안에는 고개를 옆으로 돌려 다른 곳을 본다**
+- [ ] `report.txt`의 `카메라 측정 결과` 답변별 줄에서 **답변 4의 정면 비율이 다른 답변보다 낮다**
+- [ ] 따로 한 번 더: 캘리브레이션 때 **카메라를 손으로 가린다** → "얼굴이 화면에 잘 보이도록 노트북 정면에 앉아 주세요. 다시 측정합니다…" → 손을 떼고 가만히 → "좋습니다."
+- [ ] `[이미지] 분석 속도가 ... fps로 낮아` 로그가 **나오지 않는다**(나오면 그 숫자를 기록)
+
+웹캠·이미지 모듈만 따로 자세히 시험하려면 [Image_Recognition/README.md](Image_Recognition/README.md).
+
+## 3단계: 마이크·스피커 (음성 모듈)
+
+**Windows**에서 음성 모듈의 가상환경으로 실행한다.
+
+1. [Voice_Interview/README.md](Voice_Interview/README.md)의 설치를 마친다(가상환경, CUDA PyTorch, `prepare_assets.ps1`, MeloTTS는 선택).
+2. 같은 가상환경에 이미지 모듈 패키지를 한 번 더 설치한다. PowerShell, 레포 최상위에서:
 
 ```powershell
-$py = "Voice_Interview\.venv\Scripts\python.exe"   # 기존 환경을 쓰면 $env:REACHY_VOICE_HOME 아래의 .venv
+$py = "Voice_Interview\.venv\Scripts\python.exe"   # 기존 환경을 쓰면 "$env:REACHY_VOICE_HOME\.venv\Scripts\python.exe"
 & $py -m pip install -r Image_Recognition\requirements.txt
 $env:PYTHONUTF8 = '1'
-& $py main.py --resume 자소서.txt --job 채용공고.txt --voice local
 ```
 
-- 장치 점검 때 Whisper small(GPU가 있으면 GPU, 없으면 CPU)과 TTS를 미리 불러온다. 처음에는 시간이 걸린다.
-- 로봇이 말을 마치면 마이크가 열린다. 답변을 말하고 **Enter**로 끝낸다(로봇 말소리는 녹음하지 않는다).
-- 녹음하면서 25초 단위로 받아쓰고, Enter 뒤에는 남은 부분만 받아쓴다(`[음성] 받아쓰기 마무리 N초` 로그).
-- 말하다 잠깐 멈추면(0.7초) 맞장구 끄덕임, 5초 넘게 말이 없으면 안테나(소리 크기로 판단, 초깃값).
-- TTS는 MeloTTS 환경(`.venv-tts`)이 있으면 MeloTTS, 실패하거나 없으면 Windows 한국어 음성.
+3. 먼저 웹캠 없이 음성만:
 
-Reachy Mini 시뮬레이터에 모션까지 보내기(다른 터미널에서 `reachy-mini-daemon --sim`을 먼저 띄운다. `--mockup-sim`은 웹캠을 차지하므로 쓰지 않는다):
+```powershell
+& $py main.py --resume samples\resume.txt --job samples\job.txt --voice local --no-vision
+```
+
+- [ ] 시작할 때 `[음성] Whisper small · GPU 준비`(GPU가 없으면 `CPU`)와 `[음성] TTS MeloTTS 준비`(또는 `Windows 한국어`)가 나온다
+- [ ] 로봇 말이 **스피커로 끝까지** 나오고, 다 끝난 뒤에 `(답변이 끝나면 Enter…)`가 나온다
+- [ ] 답변 대본을 **말로** 하고 Enter. 표의 기대 반응이 나온다(받아쓰기가 틀리면 반응이 달라질 수 있다. 그때는 아래 받아쓰기를 기록)
+- [ ] 답변 중 잠깐(1초쯤) 멈추면 `[모션] nod`(맞장구)가 찍힌다. 5초 넘게 말이 없으면 `[모션] antenna_wiggle`
+- [ ] Enter 뒤 `[음성] 받아쓰기 마무리 N초`의 N을 답변마다 기록한다
+- [ ] `report.txt`·`result.json`의 `transcript`(받아쓰기)를 대본과 비교한다. 특히 **"음"(군말)과 "30퍼센트"(숫자)가 남아 있는지**
+- [ ] 답변 하나를 3분 넘게 이어 말하면 "답변 정리해 주시겠어요?" 안내가 나오고, 30초 뒤 자동으로 넘어간다(선택)
+
+4. 웹캠까지 함께: `--no-vision`을 빼고 한 번 더. 2단계 항목도 함께 본다.
+
+## 4단계: 시뮬레이터 (모션)
+
+시뮬레이터를 먼저 띄운다. 음성 모듈의 스크립트를 쓰면 웹캠을 차지하지 않게(`--no-media`) 띄운다.
+`REACHY_SIM_DAEMON`에 `reachy-mini-daemon.exe` 경로를 넣는다([Voice_Interview/README.md](Voice_Interview/README.md)).
+
+```powershell
+.\Voice_Interview\scripts\start_sim.ps1
+```
+
+(macOS·Linux는 다른 터미널에서 `reachy-mini-daemon --sim`. `--mockup-sim`은 웹캠을 차지하므로 쓰지 않는다.)
 
 ```bash
-python main.py --resume 자소서.txt --job 채용공고.txt --motion reachy
+python main.py --resume samples/resume.txt --job samples/job.txt --no-vision --motion reachy
 ```
+
+- [ ] 장치 점검을 통과한다(데몬이 없으면 `장치 점검 실패: 로봇: ...`이 나오고 시작하지 않는다)
+- [ ] 시뮬레이터 속 로봇이 인사(greet)·끄덕임(nod)·칭찬(praise) 등에서 움직인다. 각도는 **임시값**이라 모양보다 "움직이는가, 대화가 멈추지 않는가"를 본다
+- [ ] 면접이 끝나거나 `q`로 끝내면 기본 자세로 돌아온다
+
+## 5단계: 전부 함께 (시연 구성)
+
+시연 노트북에서 웹캠·마이크·시뮬레이터를 모두 켠다(Windows, 음성 모듈 가상환경).
+
+```powershell
+& $py main.py --resume samples\resume.txt --job samples\job.txt --voice local --motion reachy
+```
+
+- [ ] 답변 대본대로 끝까지 진행된다
+- [ ] `[이미지] 분석 속도` 경고가 나오는지, `받아쓰기 마무리 N초`가 3단계보다 늘어나는지 기록한다(음성·이미지·시뮬레이터가 CPU·GPU를 나눠 쓴다)
+- [ ] Enter를 누른 뒤 로봇이 반응하기까지 체감 대기 시간을 기록한다
+
+## 결과 공유
+
+단계마다 아래를 팀 채널에 올린다. 실패한 항목이 있으면 **터미널 출력 전체**를 같이 올린다(`report.txt`는 받아쓰기가 있으니 팀 안에서만).
+
+```
+[단계] 3 / OS: Windows 11 / GPU: RTX 3060 / 웹캠: 노트북 내장 / 마이크: 헤드셋
+[통과] 장치 점검, TTS 재생, 맞장구, ...
+[실패] (항목) — (실제로 나온 것)
+[받아쓰기 마무리] 1.2 / 0.9 / 1.5 / ... 초
+[받아쓰기 차이] "음 응답 속도를 30퍼센트" → "응답 속도를 30% 줄였습니다"
+[분석 속도 경고] 없음 / 있음(N fps)
+```
+
+## 문제 해결
+
+| 증상 | 해결 |
+|---|---|
+| `장치 점검 실패: 카메라: 웹캠을 열 수 없습니다` | 화상 회의·카메라 앱·`--mockup-sim` 시뮬레이터처럼 웹캠을 쓰는 프로그램을 끈다. 그래도 안 되면 `--camera 1` |
+| `장치 점검 실패: 카메라: 웹캠에서 영상이 오지 않습니다` | macOS: 시스템 설정 → 개인정보 보호 및 보안 → 카메라에서 터미널을 켜고 터미널을 다시 연다 |
+| `음성 모듈(local)을 불러올 수 없습니다` | 음성 모듈 가상환경의 python(`$py`)으로 실행했는지 확인한다(3단계 2번) |
+| `장치 점검 실패: 마이크·스피커: ...` | Windows 사운드 설정에서 기본 입력·출력 장치를 확인한다. 메시지를 그대로 공유한다 |
+| `[음성] MeloTTS 실패, Windows 음성 사용` | MeloTTS 설치 문제. 면접은 Windows 음성으로 계속된다. `Voice_Interview/runtime/melo.log`를 음성 담당에게 |
+| Whisper를 처음 불러올 때 오래 걸리거나 실패 | `Voice_Interview\scripts\prepare_assets.ps1`로 모델을 미리 받는다 |
+| 캘리브레이션이 두 번 다 실패 | 1 m 안, 얼굴·어깨가 보이게, 측정 5초 동안 말하지 말고 가만히. 어두우면 조명을 켠다 |
+| `장치 점검 실패: 로봇: ...` | 시뮬레이터(데몬)가 `127.0.0.1:8000`에서 떠 있는지 확인한다(4단계) |
+| `자소서가 너무 짧습니다` | 자소서는 100자 이상이어야 한다. 먼저 `samples/resume.txt`로 시험한다 |
+
+## 옵션
 
 | 옵션 | 뜻 | 지금 고를 수 있는 값 |
 |---|---|---|
+| `--resume` / `--job` | 자소서(필수, UTF-8, 100자 이상) / 채용공고(선택) 텍스트 파일 | |
 | `--llm` | 쓸 LLM | `mock`(모의 LLM, 기본) |
-| `--voice` | 쓸 음성 모듈 | `console`(화면 출력·키보드 입력, 기본), `local`(음성 모듈: 마이크·Whisper·MeloTTS. 아래 "음성 모듈로 실행") |
+| `--voice` | 쓸 음성 모듈 | `console`(화면 출력·키보드 입력, 기본), `local`(음성 모듈, Windows) |
 | `--motion` | 모션 백엔드 | `none`(화면에 모션 이름만, 기본), `reachy`(데몬 `--daemon-url`, 기본 `http://127.0.0.1:8000`) |
 | `--no-vision` | 웹캠 없이 진행 | 캘리브레이션·복장 점검을 건너뛰고 시선·자세 지표 없이 피드백 |
+| `--camera` | 웹캠 번호 | 기본 `0` |
 | `--out` | 리포트 폴더 | 기본 `sessions/` |
 
-- 답변은 **Enter**로 끝낸다. 3분이 지나면 "답변 정리해 주시겠어요?" 안내 후 30초 뒤 자동으로 끝난다.
-- **q**+Enter로 언제든 면접을 끝낸다(로봇은 기본 자세로 돌아가고 카메라·마이크를 놓는다).
-- 시작 전에 카메라·마이크·로봇 데몬·LLM을 점검하고, 하나라도 실패하면 원인을 보여 주고 시작하지 않는다.
-- 끝나면 `sessions/interview_날짜_시각/`에 `report.txt`(텍스트 리포트)와 `result.json`(피드백 입력값)을 저장한다.
-  **받아쓰기가 들어 있으니 다른 곳에 올리지 않는다.** `sessions/`는 `.gitignore`로 레포에 올라가지 않는다. 영상·사진·음성은 저장하지 않는다.
+---
 
-## 면접 흐름 (`interview/flow.py`, 기획안 MVP 사용자 흐름)
+# 개발자 참고
+
+### 면접 흐름 (`interview/flow.py`, 기획안 MVP 사용자 흐름)
 
 | 단계 | 로봇이 하는 일 | 모션 |
 |---|---|---|
@@ -98,11 +224,11 @@ python main.py --resume 자소서.txt --job 채용공고.txt --motion reachy
 모션은 별도 스레드(실패해도 대화 계속, 맞장구는 다른 모션 중이면 버림).
 카메라 분석이 10 fps보다 느리거나 웹캠이 끊기면 `[이미지]` 로그로 알리고 면접은 계속한다(끊긴 뒤 시선·자세 지표는 없음).
 
-## 모듈 연결하기
+### 모듈 연결하기
 
 통합 흐름은 아래 인터페이스만 부른다. 각 담당은 인터페이스를 구현해 등록하면 되고, `flow.py`는 고치지 않는다.
 
-### LLM (`interview/llm.py`) — 아직 정하지 않음
+#### LLM (`interview/llm.py`) — 아직 정하지 않음
 
 `LLM` 인터페이스의 메서드 7개를 구현해 `LLMS`에 등록한다(예: `"gemini": GeminiLLM`). 그러면 `--llm gemini`로 쓸 수 있다.
 
@@ -121,7 +247,7 @@ python main.py --resume 자소서.txt --job 채용공고.txt --motion reachy
 - `report`의 값 중 `None`은 측정하지 못한 것이다. 프롬프트에서 언급하지 않게 한다. 카메라 측정은 `report["vision_text"]`에 한국어 글로도 들어 있다.
 - 재시도·응답 검사·대체값은 `SafeLLM`이 처리하므로, 구현은 정상 응답만 신경 쓰면 된다. 발화 속도(분당 음절)는 통합 쪽이 받아쓰기로 계산한다.
 
-### 음성 (`interview/voice.py`) — 연결함(`--voice local`)
+#### 음성 (`interview/voice.py`) — 연결함(`--voice local`)
 
 `Voice` 인터페이스를 구현해 `VOICES`에 등록한다. 음성 담당의 `Voice_Interview/`는 `interview/voice_local.py`의 `LocalVoice`로
 감싸 `local`로 등록했다(`Voice_Interview` 코드는 고치지 않고 `load_backend`·`transcribe`·`MeloWorker`·`synthesize`를 그대로 쓴다).
@@ -136,30 +262,18 @@ python main.py --resume 자소서.txt --job 채용공고.txt --motion reachy
 | `stop_recording()` | `Recording(duration_s, audio, transcript)`을 돌려준다. 받아쓰기는 군말을 지우지 않는다 |
 | `close()` | 장치를 놓는다 |
 
-### 모션 (`interview/motion.py`) — 모션 담당이 다듬기
+#### 모션 (`interview/motion.py`) — 모션 담당이 다듬기
 
 모션 ID 7종(`greet`, `attention`, `nod`, `antenna_wiggle`, `think`, `praise`, `concern`)은 기획안 모션 시나리오 표와 같다.
 `--motion reachy`는 데몬의 `/api/move/goto`로 `KEYFRAMES`의 자세를 차례로 보낸다. **각도는 흐름 확인용 임시값**이라, 실제 동작은 모션 담당이 `KEYFRAMES`(또는 `ReachyMotion.play`)를 바꿔 정한다.
 
-### 이미지 (`interview/image.py`)
+#### 이미지 (`interview/image.py`)
 
 `Image_Recognition/vision.py`의 `Vision`을 그대로 쓴다. 사용법과 지표는 [Image_Recognition/README.md](Image_Recognition/README.md) 9장.
-
-## 테스트
-
-레포 최상위에서(웹캠·마이크·로봇 불필요):
-
-```bash
-python -m pytest -q Image_Recognition interview
-```
-
-**기대 결과**: `96 passed`(통합 24 + 이미지 72).
-음성 모듈 시험은 음성 모듈의 가상환경에서 따로 돌린다([Voice_Interview/README.md](Voice_Interview/README.md)). 통합 시험은 가짜 음성·카메라·로봇·모의 LLM으로 면접 전체 흐름과 예외 처리를 확인한다.
 
 ## 남은 일
 
 - LLM 결정 후 어댑터 구현(`interview/llm.py`). 음성 모듈의 로컬 Qwen(`Voice_Interview/.../llm.py`)을 쓰기로 하면 그것을 감싸 등록한다
-- `--voice local`을 실제 마이크로 시험(Windows, 음성 담당과 함께): VAD 문턱(소리 크기)·받아쓰기 마무리 시간 확인
-- 모션 동작 확정(`KEYFRAMES`), 시뮬레이터에서 실제로 보내 보기(지금은 요청 형식만 시험)
-- 시연 노트북에서 전체 실행(음성·LLM·시뮬레이터·웹캠을 함께 돌릴 때의 속도)
+- 팀원 테스트 결과로 조정: VAD 문턱(소리 크기·0.7초·5초), 캘리브레이션·시선·자세 문턱, 받아쓰기 마무리 시간
+- 모션 동작 확정(`KEYFRAMES`)
 - 화면 UI: 지금은 콘솔(Enter·q)이다. 자소서 붙여넣기 화면 등이 필요하면 `main.py` 앞단에 붙인다
