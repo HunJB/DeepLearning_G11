@@ -36,6 +36,11 @@ class FaceResult:
     iod_px: float          # 눈동자 사이 거리(픽셀)
 
 
+def to_image(frame_bgr):
+    """OpenCV(BGR) 프레임 → MediaPipe 입력. 얼굴·자세 분석에 같은 프레임을 넣을 때 한 번만 만든다."""
+    return mp.Image(image_format=mp.ImageFormat.SRGB, data=cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB))
+
+
 def head_angles(m):
     """Face Landmarker의 4x4 변환 행렬 → (숙임, 돌림, 기울임) 도 단위."""
     r = np.asarray(m)[:3, :3]
@@ -54,12 +59,11 @@ class FaceTracker:
         )
         self._landmarker = vision.FaceLandmarker.create_from_options(options)
 
-    def detect(self, frame_bgr, t_ms):
-        """frame_bgr: OpenCV(BGR) 프레임, t_ms: 계속 커지는 시각(ms). 얼굴이 없으면 None."""
+    def detect(self, frame_bgr, t_ms, image=None):
+        """frame_bgr: OpenCV(BGR) 프레임, t_ms: 계속 커지는 시각(ms). 얼굴이 없으면 None.
+        image: 이 프레임의 to_image() 결과(자세 분석과 나눠 쓸 때). 없으면 여기서 만든다."""
         h, w = frame_bgr.shape[:2]
-        rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
-        result = self._landmarker.detect_for_video(
-            mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb), int(t_ms))
+        result = self._landmarker.detect_for_video(image if image is not None else to_image(frame_bgr), int(t_ms))
         if not result.face_landmarks:
             return None
 

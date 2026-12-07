@@ -35,7 +35,6 @@ BLOCK_S = 0.05            # 마이크 콜백 한 번의 길이
 MIN_SPEECH_RMS = 0.01     # 이보다 작은 소리는 말로 보지 않는다(소음 바닥이 더 크면 그 3배)
 PAUSE_S = 0.7             # 말하다 이만큼 조용하면 짧은 멈춤 → on_pause(맞장구 끄덕임). 초깃값
 LONG_SILENCE_S = 5.0      # 이만큼 말이 없으면 긴 침묵 → on_long_silence(안테나). 초깃값
-WAV_RATE = 16000          # Recording.audio(WAV)의 샘플링 속도
 STT_CHUNK_S = 25         # 녹음 중 이 길이가 찰 때마다 받아쓴다(음성 모듈과 같다)
 STT_WAIT_S = 60.0         # 답변이 끝난 뒤 남은 받아쓰기를 기다리는 최대 시간
 
@@ -65,19 +64,13 @@ class Vad:
 
 
 def wav_bytes(samples, rate):
-    """float32 모노 → 16 kHz 16비트 WAV 바이트(LLM 오디오 입력용)."""
-    if rate != WAV_RATE and samples.size:
-        from math import gcd
-
-        from scipy.signal import resample_poly
-        g = gcd(rate, WAV_RATE)
-        samples = resample_poly(samples, WAV_RATE // g, rate // g)
+    """float32 모노 → 16비트 WAV 바이트(LLM 오디오 입력용). 마이크 속도 그대로 둔다(WAV 머리에 적히고, 오디오를 받는 LLM이 맞춰 읽는다)."""
     pcm = (np.clip(samples, -1, 1) * 32767).astype("<i2")
     buf = io.BytesIO()
     with wave.open(buf, "wb") as w:
         w.setnchannels(1)
         w.setsampwidth(2)
-        w.setframerate(WAV_RATE)
+        w.setframerate(rate)
         w.writeframes(pcm.tobytes())
     return buf.getvalue()
 
@@ -161,21 +154,26 @@ class LocalVoice:
                 vad.update(float(np.sqrt(np.mean(b ** 2))) if b.size else 0.0, b.size / rate)
 
         def run_stt():
-            buf, parts, chunk = np.empty(0, np.float32), [], rate * STT_CHUNK_S
+            held, n, parts, chunk = [], 0, [], rate * STT_CHUNK_S  # 블록은 모아 두었다가 한 덩이가 찰 때만 잇는다
             try:
                 while True:
                     try:
-                        buf = np.concatenate((buf, self.pending.get(timeout=0.15)))
+                        b = self.pending.get(timeout=0.15)
                     except Empty:
                         if self.stopped.is_set():
                             break  # 녹음이 끝났고 남은 소리도 다 받았다
                         continue
-                    while buf.size >= chunk:
-                        parts.append(transcribe(self.decode, buf[:chunk], rate))
-                        buf = buf[chunk:]
-                        self.text = " ".join(" ".join(parts).split())
-                if buf.size >= rate // 4:
-                    parts.append(transcribe(self.decode, buf, rate))
+                    held.append(b)
+                    n += b.size
+                    if n >= chunk:
+                        buf = np.concatenate(held)
+                        while buf.size >= chunk:
+                            parts.append(transcribe(self.decode, buf[:chunk], rate))
+                            buf = buf[chunk:]
+                            self.text = " ".join(" ".join(parts).split())
+                        held, n = [buf], buf.size
+                if n >= rate // 4:
+                    parts.append(transcribe(self.decode, np.concatenate(held), rate))
                 self.text = " ".join(" ".join(parts).split())
             except Exception as exc:
                 self.log(f"[음성] 받아쓰기 실패: {type(exc).__name__}: {exc}")

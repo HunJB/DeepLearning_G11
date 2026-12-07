@@ -16,11 +16,11 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import cv2
-import mediapipe as mp
 import numpy as np
 from mediapipe.tasks.python import BaseOptions, vision
 
 from camera import open_camera
+from face_tracker import to_image
 
 MODEL_PATH = Path(__file__).parent / "models" / "pose_landmarker_lite.task"
 L_EAR, R_EAR, L_SHOULDER, R_SHOULDER = 7, 8, 11, 12
@@ -61,12 +61,11 @@ class PoseTracker:
         )
         self._landmarker = vision.PoseLandmarker.create_from_options(options)
 
-    def detect(self, frame_bgr, t_ms):
-        """frame_bgr: OpenCV(BGR) 프레임, t_ms: 계속 커지는 시각(ms). 사람이 없거나 귀·어깨가 안 보이면 None."""
+    def detect(self, frame_bgr, t_ms, image=None):
+        """frame_bgr: OpenCV(BGR) 프레임, t_ms: 계속 커지는 시각(ms). 사람이 없거나 귀·어깨가 안 보이면 None.
+        image: 이 프레임의 to_image() 결과(얼굴 분석과 나눠 쓸 때). 없으면 여기서 만든다."""
         h, w = frame_bgr.shape[:2]
-        rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
-        result = self._landmarker.detect_for_video(
-            mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb), int(t_ms))
+        result = self._landmarker.detect_for_video(image if image is not None else to_image(frame_bgr), int(t_ms))
         if not result.pose_landmarks:
             return None
 

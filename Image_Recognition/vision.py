@@ -36,7 +36,7 @@ import cv2
 from baseline import MAX_STD_DEG, RETRY_HEAD_STD_DEG, BaselineRecorder
 from camera import DISTANCE_HINT, CameraError, open_camera
 from export import interview_text
-from face_tracker import FaceTracker
+from face_tracker import FaceTracker, to_image
 from gaze import GazeJudge
 from pose_tracker import PoseTracker
 from posture import PostureJudge
@@ -173,8 +173,9 @@ class Vision:
                     continue  # 답변 사이에는 분석하지 않는다
                 ms = max(int((t - t0) * 1000), last_ms + 1)  # MediaPipe VIDEO 모드는 시각이 계속 커져야 한다
                 last_ms = ms
-                face = self.face_tracker.detect(frame, ms)
-                pose = self.pose_tracker.detect(frame, ms)
+                image = to_image(frame)  # 얼굴·자세가 같은 입력을 나눠 쓴다
+                face = self.face_tracker.detect(frame, ms, image)
+                pose = self.pose_tracker.detect(frame, ms, image)
                 with self.lock:
                     self.feed(face, pose, t)
         except Exception as exc:  # 비전이 멈춰도 면접은 계속한다(기획안 P0). 이후 지표는 None

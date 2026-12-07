@@ -207,7 +207,7 @@ def test_thread_with_fake_camera(monkeypatch):
         def __init__(self, result):
             self.result = result
 
-        def detect(self, frame, ms):
+        def detect(self, frame, ms, image=None):
             calls.append(ms)
             return self.result
 
