@@ -8,7 +8,7 @@
 | `main.py` | **실행 진입점**. 장치 점검 후 면접 흐름을 돌린다 | 통합 |
 | `interview/` | **통합 모듈**: 면접 흐름과 LLM·음성·모션·이미지 연동부 | 통합 |
 | `Image_Recognition/` | 웹캠으로 정면 비율·자세 측정, 캘리브레이션, 복장 점검 사진 ([안내](Image_Recognition/README.md)) | 이미지 |
-| `Voice_Interview/` | 음성 입력, 로컬 질문 생성과 문서 검색, 음성 출력, MuJoCo 모션 ([안내](Voice_Interview/README.md)). 통합 흐름에는 `interview/voice.py`로 연결한다 | 음성 |
+| `Voice_Interview/` | 음성 입력, 로컬 질문 생성과 문서 검색, 음성 출력, MuJoCo 모션 ([안내](Voice_Interview/README.md)). 통합 흐름에는 `--voice local`(`interview/voice_local.py`)로 연결했다 | 음성 |
 
 ## 설치
 
@@ -41,6 +41,23 @@ python main.py --resume 자소서.txt --job 채용공고.txt --no-vision
 python main.py --resume 자소서.txt --job 채용공고.txt
 ```
 
+음성 모듈(마이크 답변·Whisper 받아쓰기·MeloTTS)로 실행하기. **Windows**에서 음성 모듈의 가상환경을 쓴다
+([Voice_Interview/README.md](Voice_Interview/README.md)의 설치를 먼저 마친다). 같은 환경에 이미지 모듈 패키지도 한 번 설치한다.
+PowerShell, 레포 최상위에서:
+
+```powershell
+$py = "Voice_Interview\.venv\Scripts\python.exe"   # 기존 환경을 쓰면 $env:REACHY_VOICE_HOME 아래의 .venv
+& $py -m pip install -r Image_Recognition\requirements.txt
+$env:PYTHONUTF8 = '1'
+& $py main.py --resume 자소서.txt --job 채용공고.txt --voice local
+```
+
+- 장치 점검 때 Whisper small(GPU가 있으면 GPU, 없으면 CPU)과 TTS를 미리 불러온다. 처음에는 시간이 걸린다.
+- 로봇이 말을 마치면 마이크가 열린다. 답변을 말하고 **Enter**로 끝낸다(로봇 말소리는 녹음하지 않는다).
+- 녹음하면서 25초 단위로 받아쓰고, Enter 뒤에는 남은 부분만 받아쓴다(`[음성] 받아쓰기 마무리 N초` 로그).
+- 말하다 잠깐 멈추면(0.7초) 맞장구 끄덕임, 5초 넘게 말이 없으면 안테나(소리 크기로 판단, 초깃값).
+- TTS는 MeloTTS 환경(`.venv-tts`)이 있으면 MeloTTS, 실패하거나 없으면 Windows 한국어 음성.
+
 Reachy Mini 시뮬레이터에 모션까지 보내기(다른 터미널에서 `reachy-mini-daemon --sim`을 먼저 띄운다. `--mockup-sim`은 웹캠을 차지하므로 쓰지 않는다):
 
 ```bash
@@ -50,7 +67,7 @@ python main.py --resume 자소서.txt --job 채용공고.txt --motion reachy
 | 옵션 | 뜻 | 지금 고를 수 있는 값 |
 |---|---|---|
 | `--llm` | 쓸 LLM | `mock`(모의 LLM, 기본) |
-| `--voice` | 쓸 음성 모듈 | `console`(화면 출력·키보드 입력, 기본) |
+| `--voice` | 쓸 음성 모듈 | `console`(화면 출력·키보드 입력, 기본), `local`(음성 모듈: 마이크·Whisper·MeloTTS. 아래 "음성 모듈로 실행") |
 | `--motion` | 모션 백엔드 | `none`(화면에 모션 이름만, 기본), `reachy`(데몬 `--daemon-url`, 기본 `http://127.0.0.1:8000`) |
 | `--no-vision` | 웹캠 없이 진행 | 캘리브레이션·복장 점검을 건너뛰고 시선·자세 지표 없이 피드백 |
 | `--out` | 리포트 폴더 | 기본 `sessions/` |
@@ -104,9 +121,11 @@ python main.py --resume 자소서.txt --job 채용공고.txt --motion reachy
 - `report`의 값 중 `None`은 측정하지 못한 것이다. 프롬프트에서 언급하지 않게 한다. 카메라 측정은 `report["vision_text"]`에 한국어 글로도 들어 있다.
 - 재시도·응답 검사·대체값은 `SafeLLM`이 처리하므로, 구현은 정상 응답만 신경 쓰면 된다. 발화 속도(분당 음절)는 통합 쪽이 받아쓰기로 계산한다.
 
-### 음성 (`interview/voice.py`) — 음성 담당이 연결
+### 음성 (`interview/voice.py`) — 연결함(`--voice local`)
 
-`Voice` 인터페이스를 구현해 `VOICES`에 등록한다(예: `"whisper": lambda keys: WhisperVoice()`).
+`Voice` 인터페이스를 구현해 `VOICES`에 등록한다. 음성 담당의 `Voice_Interview/`는 `interview/voice_local.py`의 `LocalVoice`로
+감싸 `local`로 등록했다(`Voice_Interview` 코드는 고치지 않고 `load_backend`·`transcribe`·`MeloWorker`·`synthesize`를 그대로 쓴다).
+음성 모듈 쪽 함수 이름·인자를 바꾸면 `voice_local.py`도 맞춰야 한다.
 
 | 메서드 | 할 일 |
 |---|---|
@@ -134,12 +153,13 @@ python main.py --resume 자소서.txt --job 채용공고.txt --motion reachy
 python -m pytest -q Image_Recognition interview
 ```
 
-**기대 결과**: `89 passed`(통합 17 + 이미지 72).
+**기대 결과**: `96 passed`(통합 24 + 이미지 72).
 음성 모듈 시험은 음성 모듈의 가상환경에서 따로 돌린다([Voice_Interview/README.md](Voice_Interview/README.md)). 통합 시험은 가짜 음성·카메라·로봇·모의 LLM으로 면접 전체 흐름과 예외 처리를 확인한다.
 
 ## 남은 일
 
-- LLM 결정 후 어댑터 구현(`interview/llm.py`), 음성 모듈 연결(`interview/voice.py`)
+- LLM 결정 후 어댑터 구현(`interview/llm.py`). 음성 모듈의 로컬 Qwen(`Voice_Interview/.../llm.py`)을 쓰기로 하면 그것을 감싸 등록한다
+- `--voice local`을 실제 마이크로 시험(Windows, 음성 담당과 함께): VAD 문턱(소리 크기)·받아쓰기 마무리 시간 확인
 - 모션 동작 확정(`KEYFRAMES`), 시뮬레이터에서 실제로 보내 보기(지금은 요청 형식만 시험)
 - 시연 노트북에서 전체 실행(음성·LLM·시뮬레이터·웹캠을 함께 돌릴 때의 속도)
 - 화면 UI: 지금은 콘솔(Enter·q)이다. 자소서 붙여넣기 화면 등이 필요하면 `main.py` 앞단에 붙인다

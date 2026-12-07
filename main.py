@@ -4,7 +4,7 @@
 
 흐름은 interview/flow.py, 각 모듈 연결은 interview/ 아래 파일에 있다.
   - LLM   : 아직 정하지 않았다. --llm mock(모의 LLM)만 있다. 정하면 interview/llm.py에 등록한다
-  - 음성   : 음성 모듈이 완성되면 interview/voice.py에 등록한다. 지금은 --voice console(화면 출력·키보드 입력)
+  - 음성   : --voice local이면 Voice_Interview(마이크·Whisper·MeloTTS, Windows). console이면 화면 출력·키보드 입력
   - 모션   : --motion reachy면 Reachy Mini 데몬(시뮬레이터 포함)에 연결한다. none이면 화면에 모션 이름만 찍는다
   - 이미지 : Image_Recognition/vision.py. --no-vision이면 웹캠 없이 진행한다(시선·자세 지표 없음)
 Enter로 답변을 끝내고, q+Enter로 언제든 면접을 끝낸다.
@@ -53,7 +53,11 @@ def main():
 
     keys = Keyboard()
     llm = SafeLLM(create_llm(args.llm))
-    voice = create_voice(args.voice, keys)
+    try:
+        voice = create_voice(args.voice, keys)
+    except (ImportError, OSError) as exc:  # --voice local을 음성 모듈 환경이 아닌 곳에서 실행했다(OSError: PortAudio 없음)
+        raise SystemExit(f"음성 모듈({args.voice})을 불러올 수 없습니다: {exc}\n"
+                         "Voice_Interview/README.md대로 설치한 가상환경의 python으로 실행해 주세요.")
     vision = create_vision(not args.no_vision, args.camera)
     motion = MotionPlayer(create_motion(args.motion, args.daemon_url))
 

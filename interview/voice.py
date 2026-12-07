@@ -1,7 +1,9 @@
 """음성 연동부
 
 음성 모듈(음성 담당)이 아래 Voice 인터페이스를 구현하면 통합 흐름(flow.py)에 그대로 붙는다.
-구현한 클래스는 create_voice()에 이름을 붙여 등록한다. 지금은 콘솔 대역(ConsoleVoice)만 있다.
+구현한 클래스는 create_voice()에 이름을 붙여 등록한다.
+  - console: 콘솔 대역(화면 출력·키보드 입력)
+  - local  : 음성 담당의 Voice_Interview(Whisper·MeloTTS). voice_local.py
 
 규칙(기획안 P0):
   - say()는 재생이 끝날 때까지 기다린다. 통합 흐름은 say() 중에 녹음하지 않는다(TTS가 녹음·VAD에 섞이지 않게)
@@ -78,7 +80,12 @@ class ConsoleVoice:
         pass
 
 
-VOICES = {"console": lambda keys: ConsoleVoice(keys)}  # 음성 모듈이 완성되면 여기에 등록한다
+def _local_voice(keys):
+    from .voice_local import LocalVoice  # Whisper·sounddevice는 이 음성을 고를 때만 불러온다
+    return LocalVoice()
+
+
+VOICES = {"console": lambda keys: ConsoleVoice(keys), "local": _local_voice}  # local: Voice_Interview(음성 담당)
 
 
 def create_voice(name, keys):
