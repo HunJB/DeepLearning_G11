@@ -55,7 +55,7 @@ pip install -r requirements.txt
 python -m pytest -q
 ```
 
-**기대 결과**: `50 passed`. 하나라도 실패하면 거기서 멈추고 출력 전체를 공유한다.
+**기대 결과**: `64 passed`. 하나라도 실패하면 거기서 멈추고 출력 전체를 공유한다.
 
 ---
 
@@ -234,12 +234,64 @@ python eval_gaze.py 녹화파일.mp4 recording_labels.csv
 | 창이 안 뜬다 | `pip uninstall opencv-python-headless` 후 `pip install -r requirements.txt`를 다시 한다 |
 | 키를 눌러도 반응이 없다 | 터미널이 아니라 영상 창을 클릭한 뒤 누른다 |
 | 등록이 계속 실패한다 | 3.2의 실패 문구 표를 본다. 조명이 어두우면 몸(어깨)을 못 찾는다 |
+| `웹캠에서 영상이 오지 않습니다` | macOS 카메라 권한이 꺼져 있을 때 주로 난다. 시스템 설정 → 개인정보 보호 및 보안 → 카메라에서 터미널(또는 실행 중인 앱)을 켜고 터미널을 다시 연다 |
 | `eval_gaze.py`가 `영상을 열 수 없습니다` | 파일 경로를 확인한다. `.mov`가 안 열리면 `.mp4`로 다시 저장한다 |
+
+## 9. 면접 통합 (통합 담당용)
+
+면접 흐름(기획안)에 붙이는 API는 `vision.py`의 `Vision` 하나다. 웹캠 읽기와 분석은 별도 스레드에서 돌고, 창은 띄우지 않는다.
+음성·모션과 같은 Python 프로세스에서 아래 순서로 부른다.
+
+```python
+from camera import CameraError
+from vision import Vision
+
+vision = Vision()
+try:
+    vision.start()                    # 장치 점검. 실패하면 CameraError(메시지를 화면에 그대로 보여 준다)
+except CameraError as e:
+    ...
+
+# 캘리브레이션: "바르게 앉아 주세요" → 3·2·1 카운트다운(통합 쪽) → 아래 호출(5초, 끝날 때까지 기다린다)
+r = vision.calibrate()                # {"ok": bool, "posture": bool, "reason": str | None}
+if not r["ok"]:                       # "조금만 더 가만히 있어 주세요" 후 1회 재측정
+    r = vision.calibrate(allow_gaze_only=True)
+# r["ok"]가 False면 시선도 기준이 없다 → 이후 지표가 None(면접은 그대로 진행)
+# r["posture"]가 False면 피드백에 "자세 분석 제외"
+
+jpeg = vision.snapshot()              # 복장 점검: 최신 프레임 한 장(JPEG 바이트). 디스크에 저장하지 않는다
+
+vision.begin_answer(1)                # 답변 녹음 시작과 함께(꼬리질문 답변도 번호를 따로 준다)
+a = vision.end_answer()               # Enter(답변 종료)와 함께
+s = vision.summary()                  # 종합 피드백 직전
+vision.stop()                         # 종료 키(q)나 세션 끝
+```
+
+`end_answer()` 결과(답변 하나):
+
+```json
+{"index": 1, "duration_s": 42.3, "front_ratio": 0.82, "off_screen_s": 1.2, "posture_off_seconds": 6.5}
+```
+
+`summary()` 결과(면접 전체): 위 지표를 답변들에 걸쳐 합친 값 + `posture_enabled`, `error`, `answers`(답변별 목록, 자유 질의 "2번 답변은 왜…"용).
+
+| 필드 | 뜻 | None인 경우 |
+|---|---|---|
+| `front_ratio` | 얼굴이 보인 시간 중 정면(로봇)을 본 비율 | 시선 기준이 없음, 얼굴이 한 번도 안 보임 |
+| `off_screen_s` | 얼굴이 안 보인 시간(화면 이탈). '정면 아님'과 따로 센다 | 시선 기준이 없음 |
+| `posture_off_seconds` | 구부정 또는 어깨 기울어짐이 3초 이상 이어진 시간의 합(겹친 시간은 한 번) | 자세 분석 꺼짐, 몸이 한 번도 안 보임 |
+| `duration_s` | 측정한 시간 | — |
+
+- 값이 None이면 피드백 프롬프트에서 그 항목을 뺀다(기획안: 숫자 날조 방지).
+- 답변 사이(질문 읽기, 분석 대기)에는 분석하지 않는다. CPU를 음성·LLM에 양보한다.
+- 분석 스레드가 멈추면(웹캠 끊김 등) 면접은 계속되고, 이후 지표가 None이 된다. 원인은 `summary()["error"]`.
+- 통합 전에 웹캠으로 이 흐름만 따로 확인하려면 `python vision.py`(콘솔에서 Enter로 측정·답변 시작·끝, 결과 JSON 출력).
 
 ## 파일 구성
 
 | 파일 | 하는 일 |
 |---|---|
+| `vision.py` | **면접 통합용 API**(9장): 캘리브레이션, 답변별 정면 비율·자세 이탈 시간, 사진 한 장 |
 | `session.py` | **시연용 전체 실행**: 기준 자세 등록 → 시선·자세 판정 → 리액션 제한 → 이벤트·요약 출력 |
 | `gaze.py` / `posture.py` | 시선만 / 자세만 따로 확인 |
 | `face_tracker.py` / `pose_tracker.py` | 얼굴·몸 특징점 인식(직접 실행하면 값만 표시) |

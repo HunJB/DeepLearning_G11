@@ -8,9 +8,11 @@ import camera
 class FakeCap:
     """요청한 해상도 중 지원하는 것만 받아들이는 가짜 웹캠."""
 
-    def __init__(self, max_size, opened=True):
+    def __init__(self, max_size, opened=True, frames=True):
         self.max_w, self.max_h = max_size
         self.opened = opened
+        self.frames = frames
+        self.released = False
         self.props = {cv2.CAP_PROP_FRAME_WIDTH: 640, cv2.CAP_PROP_FRAME_HEIGHT: 480}
 
     def isOpened(self):
@@ -25,6 +27,12 @@ class FakeCap:
 
     def get(self, prop):
         return self.props.get(prop, 0)
+
+    def read(self):
+        return self.frames, None
+
+    def release(self):
+        self.released = True
 
 
 def use(monkeypatch, cap):
@@ -45,7 +53,16 @@ def test_warns_when_camera_gives_less(monkeypatch, capsys):
     assert "경고" in capsys.readouterr().out
 
 
-def test_exits_when_camera_busy(monkeypatch):
+def test_error_when_camera_busy(monkeypatch):
     use(monkeypatch, FakeCap((1280, 720), opened=False))
-    with pytest.raises(SystemExit):
+    with pytest.raises(camera.CameraError):
         camera.open_camera()
+
+
+def test_error_when_no_frames(monkeypatch):
+    # macOS 권한이 없을 때처럼 열리기는 하지만 영상이 오지 않는다
+    cap = FakeCap((1280, 720), frames=False)
+    use(monkeypatch, cap)
+    with pytest.raises(camera.CameraError, match="권한"):
+        camera.open_camera()
+    assert cap.released

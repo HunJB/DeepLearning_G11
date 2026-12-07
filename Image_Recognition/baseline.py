@@ -62,8 +62,10 @@ class BaselineRecorder:
     def remaining_s(self, t):
         return 0.0 if self.start is None else max(0.0, self.duration_s - (t - self.start))
 
-    def result(self):
-        """(Baseline, None) 또는 (None, 실패 이유). 실패 이유는 화면 표시용 영어 문장."""
+    def result(self, with_pose=None):
+        """(Baseline, None) 또는 (None, 실패 이유). 실패 이유는 화면 표시용 영어 문장.
+        with_pose=False면 자세 기준 없이 시선 기준만 본다(자세 등록이 실패했을 때 시선만이라도 쓰기)."""
+        with_pose = self.with_pose if with_pose is None else with_pose
         if not self.frames or len(self.faces) / self.frames < MIN_VISIBLE_RATIO:
             return None, "face not visible: face the laptop, within ~1 m"
         if np.median([f.iod_px for f in self.faces]) < MIN_IOD_FOR_ANGLES:
@@ -73,7 +75,7 @@ class BaselineRecorder:
         if pitch.std() > MAX_STD_DEG or yaw.std() > MAX_STD_DEG:
             return None, "head moved: hold still"
         base = Baseline(float(np.median(pitch)), float(np.median(yaw)))
-        if not self.with_pose:
+        if not with_pose:
             return base, None
 
         if len(self.poses) / self.frames < MIN_VISIBLE_RATIO:
