@@ -3,7 +3,7 @@
   python main.py --resume 자소서.txt [--job 채용공고.txt] [--llm mock] [--voice console] [--motion none|reachy] [--no-vision]
 
 흐름은 interview/flow.py, 각 모듈 연결은 interview/ 아래 파일에 있다.
-  - LLM   : 아직 정하지 않았다. --llm mock(모의 LLM)만 있다. 정하면 interview/llm.py에 등록한다
+  - LLM   : --llm qwen이면 음성 모듈의 로컬 Qwen(Windows, --llm-cpu로 CPU). mock이면 모의 LLM(낱말 규칙)
   - 음성   : --voice local이면 Voice_Interview(마이크·Whisper·MeloTTS, Windows). console이면 화면 출력·키보드 입력
   - 모션   : --motion reachy면 Reachy Mini 데몬(시뮬레이터 포함)에 연결한다. none이면 화면에 모션 이름만 찍는다
   - 이미지 : Image_Recognition/vision.py. --no-vision이면 웹캠 없이 진행한다(시선·자세 지표 없음)
@@ -35,6 +35,7 @@ def main():
     ap.add_argument("--resume", required=True, help="자소서 텍스트 파일(UTF-8)")
     ap.add_argument("--job", help="채용공고 텍스트 파일(UTF-8). 없으면 자소서만으로 질문을 만든다")
     ap.add_argument("--llm", default="mock", choices=sorted(LLMS))
+    ap.add_argument("--llm-cpu", action="store_true", help="--llm qwen을 GPU 없이 CPU로 돌린다")
     ap.add_argument("--voice", default="console", choices=sorted(VOICES))
     ap.add_argument("--motion", default="none", choices=["none", "reachy"])
     ap.add_argument("--daemon-url", default="http://127.0.0.1:8000", help="Reachy Mini 데몬 주소")
@@ -52,7 +53,11 @@ def main():
         print("채용공고가 없어 자소서만으로 질문을 만듭니다.")
 
     keys = Keyboard()
-    llm = SafeLLM(create_llm(args.llm))
+    try:
+        llm = SafeLLM(create_llm(args.llm, cpu=args.llm_cpu))
+    except ImportError as exc:  # --llm qwen을 음성 모듈 가상환경이 아닌 곳에서 실행했다
+        raise SystemExit(f"LLM({args.llm})을 불러올 수 없습니다: {exc}\n"
+                         "Voice_Interview/README.md대로 설치한 가상환경의 python으로 실행해 주세요.")
     try:
         voice = create_voice(args.voice, keys)
     except (ImportError, OSError) as exc:  # --voice local을 음성 모듈 환경이 아닌 곳에서 실행했다(OSError: PortAudio 없음)
@@ -68,6 +73,7 @@ def main():
         motion.close()
         vision.stop()
         voice.close()
+        llm.close()
         sys.exit(1)
 
     interview = Interview(llm, voice, vision, motion, keys, resume, job, out_dir=args.out)

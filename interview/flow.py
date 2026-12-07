@@ -102,6 +102,8 @@ class Interview:
             self.motion.close()   # 기본 자세로 돌린다
             self.vision.stop()
             self.voice.close()
+            if hasattr(self.llm, "close"):
+                self.llm.close()  # 로컬 LLM 서버 등을 끈다
 
     def say(self, text):
         self.voice.say(text)

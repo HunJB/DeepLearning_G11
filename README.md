@@ -22,13 +22,13 @@
 | [0](#0단계-설치와-자동-시험) | 설치, 자동 시험 | 아무 PC | 10분 |
 | [1](#1단계-흐름만-콘솔) | 면접 흐름(키보드로 답변) | 아무 PC | 5분 |
 | [2](#2단계-웹캠-이미지-모듈) | + 웹캠(시선·자세) | 웹캠 | 10분 |
-| [3](#3단계-마이크스피커-음성-모듈) | + 마이크·스피커(음성 모듈) | **Windows**, 음성 모듈 설치(GPU 권장) | 20분 |
+| [3](#3단계-마이크스피커-음성-모듈) | + 마이크·스피커(음성 모듈), 로컬 Qwen LLM | **Windows**, 음성 모듈 설치(GPU 권장) | 35분 |
 | [4](#4단계-시뮬레이터-모션) | + Reachy Mini 시뮬레이터 모션 | Reachy Mini SDK | 15분 |
 | [5](#5단계-전부-함께-시연-구성) | 전부 함께(시연 구성) | 시연 노트북 | 15분 |
 
 **미리 알아 둘 것**
-- **LLM은 아직 모의 LLM(`--llm mock`)이다.** 질문은 기본 질문 3개로 고정이고, 감정 반응·꼬리질문·피드백은 낱말 규칙으로 정해진다(`(모의)`가 붙는다).
-  그래서 아래 **답변 대본**대로 답하면 로봇 반응을 미리 알 수 있다. 내용의 질은 LLM을 정한 뒤에 본다.
+- **LLM은 두 가지다.** 기본은 모의 LLM(`--llm mock`): 질문은 기본 질문 3개로 고정이고, 감정 반응·꼬리질문·피드백은 낱말 규칙으로 정해진다(`(모의)`가 붙는다).
+  그래서 아래 **답변 대본**대로 답하면 로봇 반응을 미리 알 수 있다. 음성 모듈의 로컬 Qwen(`--llm qwen`)은 3단계 5번에서 따로 본다(반응이 그때그때 다르다).
 - 답변은 **Enter**로 끝낸다. **q**+Enter는 언제든 면접 종료(로봇은 기본 자세로, 카메라·마이크는 꺼진다).
 - 화면의 `[모션] ...` 줄은 별도 스레드가 찍어서 로봇 말 줄과 순서가 조금 어긋나 보일 수 있다(정상).
 - 끝나면 `sessions/interview_날짜_시각/`에 `report.txt`(리포트)와 `result.json`이 생긴다. **답변 받아쓰기가 들어 있으니 팀 안에서만 공유한다.**
@@ -70,7 +70,7 @@ pip install -r Image_Recognition/requirements.txt
 python -m pytest -q Image_Recognition interview
 ```
 
-- [ ] `96 passed`가 나온다(통합 24 + 이미지 72). 웹캠·마이크·로봇 없이 가짜 부품으로 면접 전체 흐름과 예외 처리를 확인한다.
+- [ ] `108 passed`가 나온다(통합 36 + 이미지 72). 웹캠·마이크·로봇 없이 가짜 부품으로 면접 전체 흐름과 예외 처리를 확인한다.
 
 ## 1단계: 흐름만 (콘솔)
 
@@ -130,6 +130,25 @@ $env:PYTHONUTF8 = '1'
 
 4. 웹캠까지 함께: `--no-vision`을 빼고 한 번 더. 2단계 항목도 함께 본다.
 
+5. **로컬 Qwen LLM**(음성 모듈의 llama.cpp + Qwen3 4B). `prepare_assets.ps1`로 모델·런타임을 받아 두었어야 한다.
+   GPU(Vulkan)가 없으면 `--llm-cpu`를 붙인다. 이번에는 대본 없이 **자기 이야기로 자유롭게** 답한다.
+
+```powershell
+& $py main.py --resume samples\resume.txt --job samples\job.txt --voice local --llm qwen
+```
+
+- [ ] 장치 점검에서 LLM 서버가 뜬다(처음엔 모델을 불러오느라 오래 걸린다. 실패하면 `장치 점검 실패: LLM: ...` → `Voice_Interview/runtime/server.log`를 음성 담당에게)
+- [ ] 질문 3개가 **샘플 자소서·공고 내용**(음성 인식, 지연 시간, 팀 협업 등)을 바탕으로 나오고 서로 겹치지 않는다
+- [ ] 꼬리질문이 **방금 한 답변**을 이어서 묻는다. 꼬리질문에 답한 뒤에는 꼬리질문이 또 나오지 않는다
+- [ ] 반응 모션이 답변 내용과 어울린다: 힘들었던 경험 → `nod (slow)`, 수치·성과 → `praise`, 동떨어진 답 → `think`
+- [ ] "다시 말씀해 주시겠어요?"라고 하면 질문을 다시 읽고, "모르겠습니다, 넘어갈게요"면 다음 질문으로 간다
+- [ ] 복장 점검은 `[LLM] 복장 점검 실패 ... 사진을 볼 수 없어` 로그 후 "복장은 확인하지 못했습니다"로 넘어간다(텍스트 모델이라 정상)
+- [ ] "마지막으로 궁금한 점"에 공고에 없는 걸 물으면(예: 연봉) **지어내지 않고** 확인이 어렵다고 답한다
+- [ ] 종합 피드백의 "잘한 점은 N번 답변의 ‘…’"에서 **N번과 인용한 말이 실제 답변과 맞는다**
+- [ ] 정면 비율·자세·군말 숫자가 `report.txt`의 `카메라 측정 결과`와 같다(숫자는 LLM이 아니라 측정값으로 만든다)
+- [ ] 끝나거나 `q`로 끝낸 뒤 작업 관리자에 `llama-server.exe`가 남아 있지 않다
+- [ ] 질문 생성(시작 전), 답변 뒤 반응까지, 피드백까지 걸린 시간을 기록한다
+
 ## 4단계: 시뮬레이터 (모션)
 
 시뮬레이터를 먼저 띄운다. 음성 모듈의 스크립트를 쓰면 웹캠을 차지하지 않게(`--no-media`) 띄운다.
@@ -154,10 +173,10 @@ python main.py --resume samples/resume.txt --job samples/job.txt --no-vision --m
 시연 노트북에서 웹캠·마이크·시뮬레이터를 모두 켠다(Windows, 음성 모듈 가상환경).
 
 ```powershell
-& $py main.py --resume samples\resume.txt --job samples\job.txt --voice local --motion reachy
+& $py main.py --resume samples\resume.txt --job samples\job.txt --voice local --llm qwen --motion reachy
 ```
 
-- [ ] 답변 대본대로 끝까지 진행된다
+- [ ] 끝까지 진행된다(`--llm qwen`이라 대본과 반응은 다를 수 있다. 끝까지 멈추지 않는지가 핵심)
 - [ ] `[이미지] 분석 속도` 경고가 나오는지, `받아쓰기 마무리 N초`가 3단계보다 늘어나는지 기록한다(음성·이미지·시뮬레이터가 CPU·GPU를 나눠 쓴다)
 - [ ] Enter를 누른 뒤 로봇이 반응하기까지 체감 대기 시간을 기록한다
 
@@ -193,7 +212,7 @@ python main.py --resume samples/resume.txt --job samples/job.txt --no-vision --m
 | 옵션 | 뜻 | 지금 고를 수 있는 값 |
 |---|---|---|
 | `--resume` / `--job` | 자소서(필수, UTF-8, 100자 이상) / 채용공고(선택) 텍스트 파일 | |
-| `--llm` | 쓸 LLM | `mock`(모의 LLM, 기본) |
+| `--llm` | 쓸 LLM | `mock`(모의 LLM, 기본), `qwen`(음성 모듈의 로컬 Qwen3 4B, Windows). `--llm-cpu`면 GPU 없이 |
 | `--voice` | 쓸 음성 모듈 | `console`(화면 출력·키보드 입력, 기본), `local`(음성 모듈, Windows) |
 | `--motion` | 모션 백엔드 | `none`(화면에 모션 이름만, 기본), `reachy`(데몬 `--daemon-url`, 기본 `http://127.0.0.1:8000`) |
 | `--no-vision` | 웹캠 없이 진행 | 캘리브레이션·복장 점검을 건너뛰고 시선·자세 지표 없이 피드백 |
@@ -228,9 +247,24 @@ python main.py --resume samples/resume.txt --job samples/job.txt --no-vision --m
 
 통합 흐름은 아래 인터페이스만 부른다. 각 담당은 인터페이스를 구현해 등록하면 되고, `flow.py`는 고치지 않는다.
 
-#### LLM (`interview/llm.py`) — 아직 정하지 않음
+#### LLM (`interview/llm.py`) — 로컬 Qwen 연결함(`--llm qwen`)
 
-`LLM` 인터페이스의 메서드 7개를 구현해 `LLMS`에 등록한다(예: `"gemini": GeminiLLM`). 그러면 `--llm gemini`로 쓸 수 있다.
+`LLM` 인터페이스의 메서드 7개를 구현해 `LLMS`에 등록한다(예: `"gemini": lambda cpu: GeminiLLM()`). 그러면 `--llm gemini`로 쓸 수 있다.
+끝날 때 정리할 것이 있으면 `close()`도 둔다(통합 흐름이 마지막에 부른다).
+
+음성 담당의 로컬 Qwen은 `interview/llm_local.py`의 `QwenLLM`으로 감싸 `qwen`으로 등록했다(`Voice_Interview` 코드는 고치지 않는다).
+
+| 단계 | `QwenLLM`이 하는 일 |
+|---|---|
+| 장치 점검 | `LocalLlm.start()`로 llama.cpp 서버를 띄우고 검색 모델(e5)을 미리 불러온다 |
+| 질문 생성 | 질문마다 다른 검색어로 자소서·공고 근거 문단을 찾아 `LocalLlm.question()`(음성 모듈 프롬프트). 앞 질문은 반복하지 않게 넘기고, 그래도 겹치면 기본 질문 |
+| 답변 분석 | 감정·의도는 새 프롬프트(`REACT_SYSTEM`, 값은 스키마로 4개·3개 중 하나), 꼬리질문은 본 질문의 답일 때만 `question()`. 군말은 규칙(`count_fillers`)으로 센다 |
+| 복장 점검 | 텍스트 모델이라 건너뛴다(사진을 보려면 비전 모델 필요) |
+| 마지막 질문·자유 질의 | 새 프롬프트(`CANDIDATE_SYSTEM`·`FREE_SYSTEM`). 자료·기록에 없는 것은 지어내지 않게 한다 |
+| 종합 피드백 | 내용은 `LocalLlm.feedback()`(답변 발췌가 실제 답변에 있는지 확인), 군말·시선·자세는 측정값으로 문장을 만든다 |
+| 종료 | `close()`로 llama.cpp 서버를 끈다 |
+
+음성 모듈의 `LocalLlm`·`Search` 메서드 이름·인자를 바꾸면 `llm_local.py`도 맞춰야 한다. 음성 모듈 피드백 스키마의 답변 번호가 1∼5라 6번째 답변은 인용되지 않는다.
 
 | 메서드 | 쓰는 단계 | 돌려줄 값 |
 |---|---|---|
@@ -273,7 +307,8 @@ python main.py --resume samples/resume.txt --job samples/job.txt --no-vision --m
 
 ## 남은 일
 
-- LLM 결정 후 어댑터 구현(`interview/llm.py`). 음성 모듈의 로컬 Qwen(`Voice_Interview/.../llm.py`)을 쓰기로 하면 그것을 감싸 등록한다
+- 로컬 Qwen 실제 시험(3단계 5번): 반응·꼬리질문·피드백 품질과 지연 시간. 말 속도 기준(지금은 리포트에만 적는다), 정면 비율·자세 피드백 문턱 정하기
+- 복장 점검: 텍스트 모델(Qwen)로는 못 한다. 비전 모델을 쓸지 정하기
 - 팀원 테스트 결과로 조정: VAD 문턱(소리 크기·0.7초·5초), 캘리브레이션·시선·자세 문턱, 받아쓰기 마무리 시간
 - 모션 동작 확정(`KEYFRAMES`)
 - 화면 UI: 지금은 콘솔(Enter·q)이다. 자소서 붙여넣기 화면 등이 필요하면 `main.py` 앞단에 붙인다

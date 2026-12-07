@@ -9,7 +9,9 @@ LLM을 정하면 이 인터페이스를 구현한 클래스를 만들어 create_
     질문 생성 실패 → 기본 질문 3개 / 답변 분석 실패 → 감정 중립, 꼬리질문 생략 / emotion이 4개 값이 아니면 중립
 그래서 각 LLM 클래스는 '정상 응답'만 신경 쓰면 된다. 구조화 출력(응답 스키마 지정)을 쓰기를 권한다.
 
-지금은 흐름 확인용 모의 LLM(MockLLM)만 있다. 실제 LLM을 부르지 않고 정해진 값을 돌려준다.
+등록된 LLM:
+  - mock : 흐름 확인용 모의 LLM(MockLLM). 실제 LLM을 부르지 않고 낱말 규칙으로 정해진 값을 돌려준다
+  - qwen : 음성 모듈의 로컬 Qwen3 4B(llm_local.py)
 """
 import re
 from typing import Protocol
@@ -60,6 +62,16 @@ class LLM(Protocol):
     def free_answer(self, recording: Recording, context: dict) -> dict:
         """피드백 후 자유 질의. {"answer": 로봇이 말할 문장, "end": 사용자가 더 묻지 않겠다고 했으면 True}"""
 
+    # 선택: close()가 있으면 면접이 끝날 때 부른다(로컬 LLM 서버 끄기 등)
+
+
+FILLER_RE = re.compile(r"(?<![가-힣])(음+|어+|그+|약간)(?![가-힣])")  # 낱말로 따로 쓴 군말
+
+
+def count_fillers(text):
+    """받아쓰기에서 군말(음·어·그·약간) 목록. LLM에 맡기지 않고 세는 기본 규칙."""
+    return FILLER_RE.findall(text or "")
+
 
 def _call(fn, *args):
     """한 번 실패하면 한 번 더 부른다. 두 번 다 실패하면 예외를 그대로 낸다."""
@@ -88,6 +100,14 @@ class SafeLLM:
             return self.llm.check()
         except Exception as exc:
             return f"{type(exc).__name__}: {exc}"
+
+    def close(self):
+        close = getattr(self.llm, "close", None)
+        if close is not None:
+            try:
+                close()
+            except Exception as exc:
+                self.log(f"[LLM] 종료 실패: {type(exc).__name__}: {exc}")
 
     def generate_questions(self, resume, job, n):
         try:
@@ -180,7 +200,7 @@ class MockLLM:
 
     def analyze_answer(self, question, recording, context):
         t = recording.transcript or ""
-        fillers = re.findall(r"(?<![가-힣])(음+|어+|그+|약간)(?![가-힣])", t)
+        fillers = count_fillers(t)
         if "다시" in t and "말씀" in t:
             intent = "repeat"
         elif "넘어가" in t or "모르겠" in t:
@@ -227,10 +247,18 @@ class MockLLM:
         return {"answer": "(모의) 좋은 질문이에요. 다음 연습에서 그 부분을 더 신경 써 보세요.", "end": False}
 
 
-LLMS = {"mock": MockLLM}  # LLM을 정하면 여기에 등록한다. 예: "gemini": GeminiLLM
+def _qwen_llm(cpu=False):
+    from .llm_local import QwenLLM  # 음성 모듈 패키지는 이 LLM을 고를 때만 불러온다
+    return QwenLLM(cpu)
 
 
-def create_llm(name):
+LLMS = {  # LLM을 정하면 여기에 등록한다. 예: "gemini": lambda cpu: GeminiLLM()
+    "mock": lambda cpu=False: MockLLM(),
+    "qwen": _qwen_llm,   # 음성 모듈의 로컬 Qwen3 4B(llama.cpp). cpu=True면 GPU 없이
+}
+
+
+def create_llm(name, cpu=False):
     if name not in LLMS:
         raise ValueError(f"등록되지 않은 LLM: {name} (등록된 것: {', '.join(LLMS)})")
-    return LLMS[name]()
+    return LLMS[name](cpu)
