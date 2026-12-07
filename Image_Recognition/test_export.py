@@ -72,6 +72,11 @@ def test_interview_text():
     assert "신뢰도" not in text and "None" not in text
 
 
+def test_interview_text_rounds_answer_time():
+    a = {"index": 1, "duration_s": 29.9, "front_ratio": 0.8, "off_screen_s": 0.0, "posture_off_seconds": 0.0}
+    assert "- 답변 1(0:30)" in interview_text(vision_summary(duration_s=29.9, answers=[a]))
+
+
 def test_interview_text_posture_disabled():
     a = {"index": 1, "duration_s": 30.0, "front_ratio": 0.8, "off_screen_s": 0.0, "posture_off_seconds": None}
     text = interview_text(vision_summary(posture_off_seconds=None, posture_enabled=False, answers=[a]))

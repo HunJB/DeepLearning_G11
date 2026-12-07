@@ -22,7 +22,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from .image import CameraError, interview_text
+from .image import CameraError, calibration_hint, interview_text
 from .keys import Quit
 
 N_QUESTIONS = 3        # 사전 생성 질문 수
@@ -32,6 +32,7 @@ MIN_ANSWER_S = 3.0     # 이보다 짧거나 받아쓰기가 비면 "조금 더 
 NOD_GAP_S = 5.0        # 맞장구 끄덕임 최소 간격(기획안 모션 표)
 REACT_WAIT_S = 6.0     # 답변 반응 모션이 끝날 때까지 기다리는 최대 시간(반응을 보여 준 뒤 다음 질문)
 MAX_FREE_QUESTIONS = 2  # 피드백 후 자유 질의 최대 횟수
+MIN_VISION_FPS = 10.0  # 이미지 분석 속도가 이보다 낮으면 시선·자세 판정이 둔해진다(로그로 알린다)
 EMOTION_MOTIONS = {"공감": ("nod", "slow"), "흥미": ("praise", "normal"), "의아": ("think", "normal")}  # 중립은 없음
 TONE_MOTIONS = {"praise": "praise", "concern": "concern"}
 
@@ -79,6 +80,7 @@ class Interview:
         self.report_path = None
         self._nod_t = -math.inf
         self._wiggled = False
+        self._vision_error_logged = False
 
     # --- 전체 실행 ---
 
@@ -123,8 +125,10 @@ class Interview:
         r = self.vision.calibrate()
         if not r["ok"]:
             self.log(f"[진행] 캘리브레이션 실패: {r['reason']}")
-            self.say("조금만 더 가만히 있어 주세요. 다시 측정합니다. 셋, 둘, 하나.")
-            r = self.vision.calibrate(allow_gaze_only=True)
+            hint = calibration_hint(r["reason"])  # 실패 이유에 맞는 안내. None이면 비전이 멈춰 재측정해도 소용없다
+            if hint:
+                self.say(f"{hint} 다시 측정합니다. 셋, 둘, 하나.")
+                r = self.vision.calibrate(allow_gaze_only=True)
         self.calibration = r
         if r["ok"]:
             self.motion.play("nod")
@@ -194,6 +198,12 @@ class Interview:
             self.keys.wait(self.wrap_up_s)
         rec = self.voice.stop_recording()
         metrics = self.vision.end_answer() if index is not None else None
+        fps, error = getattr(self.vision, "last_fps", None), getattr(self.vision, "error", None)
+        if metrics is not None and fps is not None and fps < MIN_VISION_FPS:
+            self.log(f"[이미지] 분석 속도가 {fps:.1f} fps로 낮아 시선·자세 판정이 둔해질 수 있습니다.")
+        if error and not self._vision_error_logged:  # 면접은 계속하고(기획안 P0) 원인만 한 번 남긴다
+            self._vision_error_logged = True
+            self.log(f"[이미지] 카메라 분석이 멈췄습니다. 이후 시선·자세 지표는 없습니다: {error}")
         return rec, metrics
 
     def _on_pause(self):

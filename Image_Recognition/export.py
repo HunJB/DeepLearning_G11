@@ -95,7 +95,7 @@ def interview_text(summary):
     if not answers:
         return ""
     d, front, off, post = (summary[k] for k in ("duration_s", "front_ratio", "off_screen_s", "posture_off_seconds"))
-    lines = [f"카메라 측정 결과(답변 {len(answers)}개, 답변 시간 합계 {mmss(d)}):"]
+    lines = [f"카메라 측정 결과(답변 {len(answers)}개, 답변 시간 합계 {mmss(round(d))}):"]
     if front is None and off is None and post is None:
         lines.append("- 이번 면접에서는 시선·자세 측정값이 없다" + (" (카메라 오류)." if summary["error"] else "."))
         return "\n".join(lines)
@@ -120,7 +120,7 @@ def interview_text(summary):
             parts.append(f"화면 이탈 {a['off_screen_s']:.0f}초")
         if a["posture_off_seconds"] is not None:
             parts.append(f"자세 흐트러짐 {a['posture_off_seconds']:.0f}초")
-        lines.append(f"- 답변 {a['index']}({mmss(a['duration_s'])}): {', '.join(parts) or '측정값 없음'}")
+        lines.append(f"- 답변 {a['index']}({mmss(round(a['duration_s']))}): {', '.join(parts) or '측정값 없음'}")
 
     if front is not None and off is not None and d > 0 and (d - off) / d < LOW_VISIBLE_RATIO:
         lines.append(f"참고: 답변 시간 중 얼굴이 보인 비율이 {(d - off) / d * 100:.0f}%뿐이라 시선 값의 신뢰도가 낮다.")

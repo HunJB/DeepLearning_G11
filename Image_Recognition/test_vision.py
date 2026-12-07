@@ -6,7 +6,7 @@ import numpy as np
 import pytest
 
 import vision
-from vision import Vision, union_s
+from vision import Vision, calibration_hint, union_s
 
 FPS = 15
 
@@ -54,6 +54,23 @@ def test_calibration_fails_when_moving_after_first_second():
     v = Vision()
     r = calibrate(v, still(1) + [(face(yaw=30 * (k % 2)), pose()) for k in range(5 * FPS)])
     assert not r["ok"] and r["reason"] == "head moved: hold still" and v.base is None
+
+
+def test_retry_tolerates_small_head_movement():
+    """말하며 고개를 조금 움직이면(표준편차 4도) 1차는 실패, 재측정은 받는다. 크게 움직이면 재측정도 실패."""
+    v = Vision()
+    nodding = still(1) + [(face(pitch=4.0 * (-1) ** k), pose()) for k in range(5 * FPS)]
+    assert calibrate(v, nodding)["reason"] == "head moved: hold still"
+    assert calibrate(v, nodding, allow_gaze_only=True) == {"ok": True, "posture": True, "reason": None}
+    shaking = still(1) + [(face(yaw=12.0 * (-1) ** k), pose()) for k in range(5 * FPS)]
+    assert calibrate(Vision(), shaking, allow_gaze_only=True)["reason"] == "head moved: hold still"
+
+
+def test_calibration_hint():
+    assert calibration_hint("too far from camera").startswith("카메라에 조금 더 가까이")
+    assert calibration_hint("shoulders not visible: move back (0.8-1 m)").startswith("어깨까지 보이도록")
+    assert calibration_hint("no camera frames").startswith("다시 한번")
+    assert calibration_hint("vision stopped: CameraError: x") is None
 
 
 def test_retry_falls_back_to_gaze_only():

@@ -4,7 +4,7 @@
 지금까지는 가짜 입력(단위 테스트)으로만 확인했다. 이번 시험으로 실제 사람·웹캠에서 되는지 처음 확인한다.
 
 이미지 파트가 면접에서 하는 일(기획안 기준):
-- **캘리브레이션**: 카운트다운 뒤 5초 측정(앞 1초 버림, 중앙값). 흔들리면 1회 재측정, 그래도 실패하면 자세 분석만 끈다
+- **캘리브레이션**: 카운트다운 뒤 5초 측정(앞 1초 버림, 중앙값). 실패하면 이유에 맞는 안내 후 1회 재측정(재측정은 머리 흔들림 기준을 3°→5°로 늦춘다), 그래도 자세만 실패하면 자세 분석만 끈다
 - **답변 중 측정**: 정면(로봇)을 본 비율, 화면 이탈 시간, 자세 흐트러짐(구부정·어깨 기울어짐 3초 이상) 시간
 - **복장 점검용 사진 한 장**(Vision 모델 호출은 통합·프롬프트 쪽)
 - **종합 피드백용 글**: 위 값을 피드백 프롬프트에 넣을 한국어 글로 바꾼다(값이 없는 항목은 빼고)
@@ -62,7 +62,7 @@ pip install -r requirements.txt
 python -m pytest -q
 ```
 
-**기대 결과**: `69 passed`. 하나라도 실패하면 거기서 멈추고 출력 전체를 공유한다.
+**기대 결과**: `72 passed`. 하나라도 실패하면 거기서 멈추고 출력 전체를 공유한다.
 
 ---
 
@@ -272,6 +272,7 @@ python eval_gaze.py 녹화파일.mp4 recording_labels.csv
 - 고개를 깊이 숙이면 얼굴을 놓칠 수 있다. 그 시간은 `off_screen_s`로 들어간다.
 - 머리카락이 귀를 가리면 몸(귀·어깨)을 못 찾아 자세 판정이 꺼질 수 있다.
 - 자세(구부정·기울어짐)는 녹화 평가 도구가 아직 없다.
+- 말하면서 계속 고개를 움직이면 캘리브레이션이 두 번 다 실패할 수 있다(공개 연설 영상 11개로 시험). 그때는 시선 지표 없이 진행한다. 측정 5초 동안은 가만히 있도록 안내한다.
 - 모든 문턱값은 초깃값이다. 이번 시험 결과로 조정한다.
 
 ## 8. 문제 해결
@@ -296,7 +297,7 @@ python eval_gaze.py 녹화파일.mp4 recording_labels.csv
 ```python
 from camera import CameraError
 from export import interview_text
-from vision import Vision
+from vision import Vision, calibration_hint
 
 vision = Vision()
 try:
@@ -306,8 +307,9 @@ except CameraError as e:
 
 # 캘리브레이션: "바르게 앉아 주세요" → 3·2·1 카운트다운(통합 쪽) → 아래 호출(5초, 끝날 때까지 기다린다)
 r = vision.calibrate()                # {"ok": bool, "posture": bool, "reason": str | None}
-if not r["ok"]:                       # "조금만 더 가만히 있어 주세요" 후 1회 재측정
-    r = vision.calibrate(allow_gaze_only=True)
+hint = calibration_hint(r["reason"]) if not r["ok"] else None  # 실패 이유에 맞는 한국어 안내. 비전이 멈췄으면 None
+if hint:                              # 안내("조금만 더 가만히 있어 주세요." 등)를 말한 뒤 1회 재측정
+    r = vision.calibrate(allow_gaze_only=True)   # 재측정은 머리 흔들림 기준을 늦춘다(3°→5°, 마지막 기회)
 # r["ok"]가 False면 시선도 기준이 없다 → 이후 지표가 None(면접은 그대로 진행)
 # r["posture"]가 False면 자세 분석을 끈다(피드백 글에 "분석하지 않았다"가 들어간다)
 

@@ -33,7 +33,7 @@ import time
 
 import cv2
 
-from baseline import BaselineRecorder
+from baseline import MAX_STD_DEG, RETRY_HEAD_STD_DEG, BaselineRecorder
 from camera import DISTANCE_HINT, CameraError, open_camera
 from export import interview_text
 from face_tracker import FaceTracker
@@ -45,6 +45,24 @@ CALIB_S = 5.0          # 기준 자세 측정 시간(기획안: 카운트다운 
 CALIB_DROP_S = 1.0     # 그중 앞부분은 자세를 잡는 동작이라 버린다(기획안: 앞 1초)
 CALIB_WAIT_S = 3.0     # 측정 시간보다 이만큼 더 기다려도 끝나지 않으면 실패(영상이 안 온다)
 READ_FAIL_LIMIT = 30   # 프레임 읽기가 연달아 이만큼 실패하면 웹캠이 끊긴 것으로 본다
+
+
+CALIB_HINTS = {  # 캘리브레이션 실패 이유(calibrate의 reason 앞부분) → 재측정 전에 로봇이 할 말
+    "face not visible": "얼굴이 화면에 잘 보이도록 노트북 정면에 앉아 주세요.",
+    "too far": "카메라에 조금 더 가까이 앉아 주세요.",
+    "head moved": "조금만 더 가만히 있어 주세요.",
+    "body moved": "조금만 더 가만히 있어 주세요.",
+    "shoulders not visible": "어깨까지 보이도록 조금만 뒤로 앉아 주세요.",
+    "shoulders tilted": "어깨를 펴고 바르게 앉아 주세요.",
+}
+
+
+def calibration_hint(reason):
+    """calibrate 실패 이유 → 재측정 전에 사용자에게 할 안내(한국어). 비전이 멈춰 다시 해도 소용없으면 None."""
+    if reason is None or reason.startswith("vision stopped"):
+        return None
+    return next((text for key, text in CALIB_HINTS.items() if reason.startswith(key)),
+                "다시 한번 바르게 앉아서 화면 속 저를 봐 주세요.")
 
 
 def union_s(intervals):
@@ -183,7 +201,8 @@ class Vision:
           ok      : 시선 기준을 잡았다. False면 이전 기준을 그대로 둔다(처음이면 지표가 None)
           posture : 자세 기준도 잡았다. False면 자세 분석을 끈다(posture_off_seconds = None)
           reason  : 실패했거나 자세를 끈 이유(영어, 로그·화면용). 성공이면 None
-        allow_gaze_only=True(재측정)면 자세만 실패한 경우 시선만으로 진행한다(기획안 P1)."""
+        allow_gaze_only=True(재측정)면 자세만 실패한 경우 시선만으로 진행한다(기획안 P1).
+        재측정에서는 머리 흔들림 기준도 늦춘다(RETRY_HEAD_STD_DEG). 두 번 다 실패하면 면접 내내 시선 지표가 없어서다."""
         if self.error:
             return {"ok": False, "posture": False, "reason": f"vision stopped: {self.error}"}
         self.begin_calibration()
@@ -204,12 +223,13 @@ class Vision:
             return {"ok": False, "posture": False, "reason": f"vision stopped: {self.error}"}
         if rec is None:
             return {"ok": False, "posture": False, "reason": "no camera frames"}
-        base, err = rec.result()
+        head = RETRY_HEAD_STD_DEG if allow_gaze_only else MAX_STD_DEG  # 재측정은 마지막 기회라 조금 움직여도 받는다
+        base, err = rec.result(max_head_std=head)
         if base is not None:
             self.base, self.posture_on = base, True
             return {"ok": True, "posture": True, "reason": None}
         if allow_gaze_only:
-            gaze_base, _ = rec.result(with_pose=False)
+            gaze_base, _ = rec.result(with_pose=False, max_head_std=head)
             if gaze_base is not None:
                 self.base, self.posture_on = gaze_base, False
                 return {"ok": True, "posture": False, "reason": err}
@@ -283,7 +303,7 @@ def main():
         r = vision.calibrate()
         print(r)
         if not r["ok"]:
-            input("조금만 더 가만히 있어 주세요. Enter를 누르면 다시 측정합니다...")
+            input(f"{calibration_hint(r['reason']) or ''} Enter를 누르면 다시 측정합니다...")
             r = vision.calibrate(allow_gaze_only=True)
             print(r)
         jpeg = vision.snapshot()

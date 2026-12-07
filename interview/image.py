@@ -12,9 +12,9 @@ if str(IMAGE_DIR) not in sys.path:
 
 from camera import CameraError  # noqa: E402
 from export import interview_text  # noqa: E402
-from vision import Vision  # noqa: E402
+from vision import Vision, calibration_hint  # noqa: E402
 
-__all__ = ["CameraError", "NullVision", "Vision", "create_vision", "interview_text"]
+__all__ = ["CameraError", "NullVision", "Vision", "calibration_hint", "create_vision", "interview_text"]
 
 
 class NullVision:

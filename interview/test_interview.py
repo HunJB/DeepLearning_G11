@@ -77,6 +77,7 @@ class FakeVision(NullVision):
         super().__init__()
         self.calibrations = list(calibrations or [{"ok": True, "posture": True, "reason": None}])
         self.calls, self.stopped = [], False
+        self.last_fps = 15.0
 
     def calibrate(self, allow_gaze_only=False):
         self.calls.append(("calibrate", allow_gaze_only))
@@ -261,6 +262,19 @@ def test_answer_time_limit():
     assert voice.said == ["답변 정리해 주시겠어요?"] and metrics["index"] == 1
 
 
+def test_vision_problems_are_logged():
+    iv, _, vision, _, logs = make(["답변입니다"] * 4)
+    iv.listen(1)
+    assert not any("분석 속도" in m for m in logs)
+    vision.last_fps = 6.0
+    iv.listen(2)
+    assert any("분석 속도가 6.0 fps" in m for m in logs)
+    vision.error = "CameraError: 웹캠 영상이 끊겼습니다."
+    iv.listen(3)
+    iv.listen(4)
+    assert sum("카메라 분석이 멈췄습니다" in m for m in logs) == 1  # 한 번만 알린다
+
+
 def test_quit_cleans_up():
     iv, voice, vision, motion, logs = make(["q"])
     iv.run()
@@ -277,6 +291,17 @@ def test_calibration_retry_and_skip():
 
     iv, voice, *_ = make([], calibrations=[fail, fail])
     iv.calibrate()
+    assert voice.said[-1] == "자세 확인은 건너뛰고 진행하겠습니다."
+
+    far = {"ok": False, "posture": False, "reason": "face not visible: face the laptop, within ~1 m"}
+    iv, voice, vision, *_ = make([], calibrations=[far, fail])
+    iv.calibrate()
+    assert voice.said[1].startswith("얼굴이 화면에 잘 보이도록")  # 실패 이유에 맞춰 안내한다
+
+    stopped = {"ok": False, "posture": False, "reason": "vision stopped: CameraError: 끊김"}
+    iv, voice, vision, *_ = make([], calibrations=[stopped])
+    iv.calibrate()
+    assert vision.calls == [("calibrate", False)]  # 비전이 멈췄으면 재측정하지 않는다
     assert voice.said[-1] == "자세 확인은 건너뛰고 진행하겠습니다."
 
 
