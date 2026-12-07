@@ -1,0 +1,17 @@
+{
+  "whisper": {
+    "beam_size": 1,
+    "vad_filter": true,
+    "vad_threshold": 0.5,
+    "min_silence_ms": 2000,
+    "speech_pad_ms": 400,
+    "hotwords": null
+  },
+  "rag": {
+    "chunk_size": 350,
+    "chunk_overlap": 0,
+    "top_k": 1,
+    "min_score": null,
+    "encoder_max_tokens": 256
+  }
+}

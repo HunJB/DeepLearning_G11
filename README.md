@@ -8,7 +8,7 @@
 | `main.py` | **실행 진입점**. 장치 점검 후 면접 흐름을 돌린다 | 통합 |
 | `interview/` | **통합 모듈**: 면접 흐름과 LLM·음성·모션·이미지 연동부 | 통합 |
 | `Image_Recognition/` | 웹캠으로 정면 비율·자세 측정, 캘리브레이션, 복장 점검 사진 ([안내](Image_Recognition/README.md)) | 이미지 |
-| (음성 모듈) | 녹음·VAD·받아쓰기·TTS. 완성되면 `interview/voice.py`에 연결한다 | 음성 |
+| `Voice_Interview/` | 음성 입력, 로컬 질문 생성과 문서 검색, 음성 출력, MuJoCo 모션 ([안내](Voice_Interview/README.md)). 통합 흐름에는 `interview/voice.py`로 연결한다 | 음성 |
 
 ## 설치
 
@@ -131,10 +131,11 @@ python main.py --resume 자소서.txt --job 채용공고.txt --motion reachy
 레포 최상위에서(웹캠·마이크·로봇 불필요):
 
 ```bash
-python -m pytest -q
+python -m pytest -q Image_Recognition interview
 ```
 
-**기대 결과**: `89 passed`(통합 17 + 이미지 72). 통합 시험은 가짜 음성·카메라·로봇·모의 LLM으로 면접 전체 흐름과 예외 처리를 확인한다.
+**기대 결과**: `89 passed`(통합 17 + 이미지 72).
+음성 모듈 시험은 음성 모듈의 가상환경에서 따로 돌린다([Voice_Interview/README.md](Voice_Interview/README.md)). 통합 시험은 가짜 음성·카메라·로봇·모의 LLM으로 면접 전체 흐름과 예외 처리를 확인한다.
 
 ## 남은 일
 
