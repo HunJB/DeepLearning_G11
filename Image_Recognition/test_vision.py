@@ -99,6 +99,7 @@ def test_answer_metrics():
     assert a["front_ratio"] == pytest.approx(10 / 15, abs=0.05)  # 얼굴이 보인 15초 중 10초
     assert a["off_screen_s"] == pytest.approx(5, abs=0.2)
     assert a["posture_off_seconds"] == 0
+    assert v.last_fps == pytest.approx(FPS, abs=0.5)
 
 
 def test_posture_off_counts_overlap_once():

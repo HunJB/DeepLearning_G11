@@ -12,6 +12,7 @@
     vision.begin_answer(1)             # 답변 녹음 시작과 함께
     a = vision.end_answer()            # Enter(답변 종료)와 함께 → 이 답변의 지표
     s = vision.summary()               # 종합 피드백용 → 면접 전체 지표 + 답변별 목록
+    text = export.interview_text(s)    # 위 요약을 피드백 프롬프트에 넣을 한국어 글로
     vision.stop()
 
 지표(값이 없으면 None → 피드백 프롬프트에서 그 항목을 뺀다):
@@ -33,6 +34,7 @@ import cv2
 
 from baseline import BaselineRecorder
 from camera import DISTANCE_HINT, CameraError, open_camera
+from export import interview_text
 from face_tracker import FaceTracker
 from gaze import GazeJudge
 from pose_tracker import PoseTracker
@@ -67,6 +69,7 @@ class Answer:
 
     def __init__(self, index, base, posture_on):
         self.index = index
+        self.frames = 0               # 분석한 프레임 수(처리 속도 확인용)
         self.gaze = GazeJudge(base) if base is not None else None
         self.posture = PostureJudge(base) if posture_on else None
         self.t_first = self.t_last = None
@@ -75,6 +78,7 @@ class Answer:
         if self.t_first is None:
             self.t_first = t
         self.t_last = t
+        self.frames += 1
         if self.gaze is not None:
             self.gaze.update(face, t)
         if self.posture is not None:
@@ -105,6 +109,7 @@ class Vision:
         self.cal_done = threading.Event()
         self.answer = None            # 진행 중인 답변
         self.answers = []             # 끝난 답변의 지표(반올림 전)
+        self.last_fps = None          # 마지막 답변의 분석 속도(초당 프레임). 10보다 낮으면 판정이 둔해진다
         self.frame = None             # 최신 프레임(사진 한 장용)
         self.error = None             # 분석 스레드가 멈춘 이유
         self.running = False
@@ -223,6 +228,7 @@ class Vision:
         if ans is None:
             return None
         m = ans.metrics()
+        self.last_fps = ans.frames / m["duration_s"] if m["duration_s"] > 0 else None
         if self.error:  # 중간에 끊긴 값은 믿지 않는다
             m.update(front_ratio=None, off_screen_s=None, posture_off_seconds=None)
         self.answers.append(m)
@@ -282,7 +288,11 @@ def main():
             vision.begin_answer(i)
             input(f"답변 {i} 측정 중... Enter로 답변 종료 ")
             print(json.dumps(vision.end_answer(), ensure_ascii=False))
-        print(json.dumps(vision.summary(), ensure_ascii=False, indent=2))
+            if vision.last_fps is not None:
+                print(f"  분석 속도 {vision.last_fps:.1f} fps")
+        summary = vision.summary()
+        print(json.dumps(summary, ensure_ascii=False, indent=2))
+        print("\n[피드백 프롬프트에 넣을 글]\n" + interview_text(summary))
     finally:
         vision.stop()
 

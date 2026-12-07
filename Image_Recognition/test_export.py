@@ -1,7 +1,7 @@
 """export.py(결과 내보내기, F9) 시험. 실행: pytest test_export.py"""
 import json
 
-from export import event_message, llm_text, mmss, summary_json
+from export import event_message, interview_text, llm_text, mmss, summary_json
 
 GAZE = {"robot_ratio": 0.6234, "visible_s": 290.0,
         "script_reads": [{"t": 132.4, "dur": 4.1}, {"t": 250.0, "dur": 36.9}], "aways": []}
@@ -48,3 +48,46 @@ def test_llm_text_nothing_measured():
 
 def test_mmss():
     assert [mmss(0), mmss(59.9), mmss(133), mmss(600)] == ["0:00", "0:59", "2:13", "10:00"]
+
+
+# --- 면접 종합 피드백용 글 ---
+
+def vision_summary(**kw):
+    a1 = {"index": 1, "duration_s": 42.0, "front_ratio": 0.9, "off_screen_s": 0.0, "posture_off_seconds": 0.0}
+    a2 = {"index": 2, "duration_s": 30.0, "front_ratio": 0.5, "off_screen_s": 3.0, "posture_off_seconds": 8.0}
+    s = {"duration_s": 72.0, "front_ratio": 0.73, "off_screen_s": 3.0, "posture_off_seconds": 8.0,
+         "posture_enabled": True, "error": None, "answers": [a1, a2]}
+    s.update(kw)
+    return s
+
+
+def test_interview_text():
+    text = interview_text(vision_summary())
+    assert "답변 2개, 답변 시간 합계 1:12" in text
+    assert "정면(면접관 로봇)을 본 비율 73%" in text
+    assert "보이지 않은 시간 3초" in text
+    assert "합계 8초(답변 시간의 11%)" in text
+    assert "- 답변 1(0:42): 정면 90%, 화면 이탈 0초, 자세 흐트러짐 0초" in text
+    assert "- 답변 2(0:30): 정면 50%, 화면 이탈 3초, 자세 흐트러짐 8초" in text
+    assert "신뢰도" not in text and "None" not in text
+
+
+def test_interview_text_posture_disabled():
+    a = {"index": 1, "duration_s": 30.0, "front_ratio": 0.8, "off_screen_s": 0.0, "posture_off_seconds": None}
+    text = interview_text(vision_summary(posture_off_seconds=None, posture_enabled=False, answers=[a]))
+    assert "자세: 이번 면접에서는 분석하지 않았다" in text
+    assert "자세 흐트러짐" not in text and "None" not in text
+
+
+def test_interview_text_low_visibility_and_error():
+    text = interview_text(vision_summary(off_screen_s=30.0, error="CameraError: 끊김"))
+    assert "얼굴이 보인 비율이 58%뿐이라" in text
+    assert "카메라가 끊겨" in text
+
+
+def test_interview_text_nothing_measured():
+    a = {"index": 1, "duration_s": 30.0, "front_ratio": None, "off_screen_s": None, "posture_off_seconds": None}
+    text = interview_text(vision_summary(front_ratio=None, off_screen_s=None, posture_off_seconds=None,
+                                         posture_enabled=False, answers=[a]))
+    assert "시선·자세 측정값이 없다." in text and "정면" not in text
+    assert interview_text(vision_summary(answers=[])) == ""
