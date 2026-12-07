@@ -57,6 +57,11 @@ def _chat(system, data):
     return [{"role": "system", "content": system}, {"role": "user", "content": json.dumps(data, ensure_ascii=False)}]
 
 
+def _docs(resume, job):
+    """검색할 문서: 자소서와 채용공고(없으면 뺀다)."""
+    return "\n".join(t for t in (resume, job) if t)
+
+
 def _pct(x):
     return f"{x * 100:.0f}%"
 
@@ -80,13 +85,10 @@ class QwenLLM:
         self.search.retrieve("자기소개서", "지원자의 경험")
         return None
 
-    def _docs(self, context):
-        return "\n".join(t for t in (context["resume"], context["job"]) if t)
-
     # --- 질문 ---
 
     def generate_questions(self, resume, job, n):
-        docs = "\n".join(t for t in (resume, job) if t)
+        docs = _docs(resume, job)
         questions = []
         for k in range(n):
             passages = self.search.retrieve(docs, QUESTION_TOPICS[k % len(QUESTION_TOPICS)])
@@ -111,7 +113,7 @@ class QwenLLM:
             history = []
             for h in context["history"][-HISTORY_TURNS:]:
                 history += [("ai", h["question"]), ("human", (h["transcript"] or "")[:ANSWER_CHARS])]
-            passages = self.search.retrieve(self._docs(context), f"{question} {text}")
+            passages = self.search.retrieve(_docs(context["resume"], context["job"]), f"{question} {text}")
             out["follow_up"] = self.llm.question(question, text, passages, history)
         return out
 
@@ -120,7 +122,7 @@ class QwenLLM:
 
     def answer_candidate(self, recording, context):
         text = (recording.transcript or "").strip()
-        passages = self.search.retrieve(self._docs(context), text or "채용 직무")
+        passages = self.search.retrieve(_docs(context["resume"], context["job"]), text or "채용 직무")
         r = self.llm.complete(_chat(CANDIDATE_SYSTEM, {"candidate_question": text, "passages": passages}),
                               ANSWER_SCHEMA, max_tokens=160)
         return r["answer"]
