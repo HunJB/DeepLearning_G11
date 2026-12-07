@@ -19,6 +19,7 @@ import json
 import math
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
@@ -46,17 +47,21 @@ def speech_rate(transcript, duration_s):
 
 
 def check_devices(llm, voice, vision, motion):
-    """시작 전 장치 점검(기획안). 문제 목록을 돌려준다. 비어 있으면 시작해도 된다. 카메라는 여기서 켠다."""
-    problems = []
-    try:
-        vision.start()
-    except CameraError as exc:
-        problems.append(f"카메라: {exc}")
-    except Exception as exc:
-        problems.append(f"카메라: {type(exc).__name__}: {exc}")
-    for name, part in (("마이크·스피커", voice), ("로봇", motion), ("LLM", llm)):
+    """시작 전 장치 점검(기획안). 문제 목록을 돌려준다. 비어 있으면 시작해도 된다. 카메라는 여기서 켠다.
+    서로 기다릴 이유가 없어 동시에 한다(모델 불러오기·LLM 서버 시작 등 가장 느린 것만큼만 걸린다)."""
+    def start_vision():
         try:
-            msg = part.check()
+            vision.start()
+        except CameraError as exc:
+            return str(exc)
+
+    parts = (("카메라", start_vision), ("마이크·스피커", voice.check), ("로봇", motion.check), ("LLM", llm.check))
+    with ThreadPoolExecutor(len(parts)) as pool:
+        futures = [(name, pool.submit(fn)) for name, fn in parts]
+    problems = []
+    for name, future in futures:
+        try:
+            msg = future.result()
         except Exception as exc:
             msg = f"{type(exc).__name__}: {exc}"
         if msg:
@@ -112,8 +117,10 @@ class Interview:
 
     def prepare(self):
         self.motion.play("think")
-        self.say("면접을 준비하고 있습니다. 잠시만 기다려 주세요.")
-        self.questions = self.llm.generate_questions(self.resume, self.job, N_QUESTIONS)
+        with ThreadPoolExecutor(1) as pool:  # 안내 멘트를 말하는 동안 질문을 만든다(SafeLLM은 예외를 내지 않는다)
+            questions = pool.submit(self.llm.generate_questions, self.resume, self.job, N_QUESTIONS)
+            self.say("면접을 준비하고 있습니다. 잠시만 기다려 주세요.")
+            self.questions = questions.result()
         self.motion.play("greet")
         self.say("준비됐습니다. 안녕하세요, 오늘 면접을 진행할 면접관입니다.")
 

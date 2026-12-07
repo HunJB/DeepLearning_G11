@@ -335,6 +335,29 @@ def test_check_devices():
     assert problems == ["카메라: 웹캠을 열 수 없습니다.", "로봇: 데몬 없음", "LLM: PermissionError: API 키"]
 
 
+def test_check_devices_runs_checks_at_the_same_time():
+    """네 점검이 서로 기다리지 않는다: 모두 동시에 들어와야 넘어가는 장벽을 통과한다."""
+    barrier = threading.Barrier(4, timeout=2)
+
+    class WaitVision(NullVision):
+        def start(self):
+            barrier.wait()
+
+    class WaitMotion(FakeMotion):
+        def check(self):
+            barrier.wait()
+            return None
+
+    class WaitLLM(MockLLM):
+        def check(self):
+            barrier.wait()
+            return None
+
+    voice = FakeVoice(FakeKeys([]))
+    voice.check = lambda: (barrier.wait(), None)[1]
+    assert check_devices(SafeLLM(WaitLLM()), voice, WaitVision(), WaitMotion()) == []
+
+
 # --- 모션 연동 ---
 
 class SlowBackend:
