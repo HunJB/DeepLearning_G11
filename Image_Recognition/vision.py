@@ -11,6 +11,7 @@
     jpeg = vision.snapshot()           # 복장 점검용 사진 한 장(JPEG 바이트). 파일로 저장하지 않는다(F10)
     vision.begin_answer(1)             # 답변 녹음 시작과 함께
     a = vision.end_answer()            # Enter(답변 종료)와 함께 → 이 답변의 지표
+    vision.forget_answer(1)            # 답변이 아니었으면(다시 말해 달라는 요청 등) 요약에서 뺀다
     s = vision.summary()               # 종합 피드백용 → 면접 전체 지표 + 답변별 목록
     text = export.interview_text(s)    # 위 요약을 피드백 프롬프트에 넣을 한국어 글로
     vision.stop()
@@ -233,6 +234,11 @@ class Vision:
             m.update(front_ratio=None, off_screen_s=None, posture_off_seconds=None)
         self.answers.append(m)
         return rounded(m)
+
+    def forget_answer(self, index):
+        """끝난 답변 하나를 요약에서 뺀다. 답변이 아니었던 구간(예: "다시 말씀해 주시겠어요?")에 쓴다.
+        같은 번호로 다시 측정하면 답변 번호가 실제 답변 순서와 맞는다."""
+        self.answers = [a for a in self.answers if a["index"] != index]
 
     def summary(self):
         """면접 전체 지표(답변들을 합친 값)와 답변별 목록. 종합 피드백·자유 질의의 재료."""

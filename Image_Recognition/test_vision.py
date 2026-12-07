@@ -132,6 +132,18 @@ def test_between_answers_not_measured_and_summary():
     assert s["posture_enabled"] is True and s["error"] is None
 
 
+def test_forget_answer_keeps_numbering():
+    v = calibrated()
+    for i, f in ((1, face()), (2, face(yaw=40)), (2, face())):   # 2번 첫 구간은 답변이 아니었다(다시 측정)
+        v.begin_answer(i)
+        run(v, still(5, f=f), 10.0 * len(v.answers))
+        v.end_answer()
+        if f.yaw:
+            v.forget_answer(2)
+    s = v.summary()
+    assert [a["index"] for a in s["answers"]] == [1, 2] and s["front_ratio"] == 1.0
+
+
 def test_metrics_none_without_calibration():
     v = Vision()
     v.begin_answer(1)

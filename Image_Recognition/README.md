@@ -62,7 +62,7 @@ pip install -r requirements.txt
 python -m pytest -q
 ```
 
-**기대 결과**: `68 passed`. 하나라도 실패하면 거기서 멈추고 출력 전체를 공유한다.
+**기대 결과**: `69 passed`. 하나라도 실패하면 거기서 멈추고 출력 전체를 공유한다.
 
 ---
 
@@ -290,7 +290,7 @@ python eval_gaze.py 녹화파일.mp4 recording_labels.csv
 
 ## 9. 면접 통합 (통합 담당용)
 
-면접 흐름(기획안)에 붙이는 API는 `vision.py`의 `Vision` 하나다. 웹캠 읽기와 분석은 별도 스레드에서 돌고, 창은 띄우지 않는다.
+면접 흐름(기획안)에 붙이는 API는 `vision.py`의 `Vision` 하나다. 통합 모듈(레포 최상위 `interview/`)이 이미 이 순서로 부른다. 웹캠 읽기와 분석은 별도 스레드에서 돌고, 창은 띄우지 않는다.
 음성·모션과 같은 Python 프로세스에서 아래 순서로 부른다. 4장의 `python vision.py`가 이 순서를 그대로 흉내 낸다.
 
 ```python
@@ -315,6 +315,7 @@ jpeg = vision.snapshot()              # 복장 점검: 최신 프레임 한 장(
 
 vision.begin_answer(1)                # 답변 녹음 시작과 함께(꼬리질문 답변도 번호를 따로 준다)
 a = vision.end_answer()               # Enter(답변 종료)와 함께
+vision.forget_answer(1)               # 답변이 아니었던 구간("다시 말씀해 주시겠어요?" 등)은 요약에서 뺀다(같은 번호로 다시 측정)
 s = vision.summary()                  # 종합 피드백 직전
 text = interview_text(s)              # 피드백·자유 질의 프롬프트에 넣을 한국어 글
 vision.stop()                         # 종료 키(q)나 세션 끝
