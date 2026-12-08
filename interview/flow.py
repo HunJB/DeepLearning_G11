@@ -18,8 +18,8 @@ LLM·음성 모듈을 바꿔도 이 파일은 그대로 둔다.
 import json
 import math
 import re
+import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
@@ -46,9 +46,16 @@ def speech_rate(transcript, duration_s):
     return round(n / duration_s * 60, 1)
 
 
+def _join(thread):
+    """스레드가 끝날 때까지 기다린다. 짧게 나눠 기다려야 그동안 Ctrl+C가 바로 먹는다(Windows 포함)."""
+    while thread.is_alive():
+        thread.join(0.2)
+
+
 def check_devices(llm, voice, vision, motion):
     """시작 전 장치 점검(기획안). 문제 목록을 돌려준다. 비어 있으면 시작해도 된다. 카메라는 여기서 켠다.
-    서로 기다릴 이유가 없어 동시에 한다(모델 불러오기·LLM 서버 시작 등 가장 느린 것만큼만 걸린다)."""
+    서로 기다릴 이유가 없어 동시에 한다(모델 불러오기·LLM 서버 시작 등 가장 느린 것만큼만 걸린다).
+    점검 스레드는 데몬이라, 점검 중 Ctrl+C로 끝내면 남은 점검을 기다리지 않는다(켠 것은 main.py가 끈다)."""
     def start_vision():
         try:
             vision.start()
@@ -56,17 +63,20 @@ def check_devices(llm, voice, vision, motion):
             return str(exc)
 
     parts = (("카메라", start_vision), ("마이크·스피커", voice.check), ("로봇", motion.check), ("LLM", llm.check))
-    with ThreadPoolExecutor(len(parts)) as pool:
-        futures = [(name, pool.submit(fn)) for name, fn in parts]
-    problems = []
-    for name, future in futures:
+    results = {}
+
+    def run(name, fn):
         try:
-            msg = future.result()
+            results[name] = fn()
         except Exception as exc:
-            msg = f"{type(exc).__name__}: {exc}"
-        if msg:
-            problems.append(f"{name}: {msg}")
-    return problems
+            results[name] = f"{type(exc).__name__}: {exc}"
+
+    threads = [threading.Thread(target=run, args=part, name=f"check-{part[0]}", daemon=True) for part in parts]
+    for t in threads:
+        t.start()
+    for t in threads:
+        _join(t)
+    return [f"{name}: {results[name]}" for name, _ in parts if results[name]]
 
 
 class Interview:
@@ -117,10 +127,13 @@ class Interview:
 
     def prepare(self):
         self.motion.play("think")
-        with ThreadPoolExecutor(1) as pool:  # 안내 멘트를 말하는 동안 질문을 만든다(SafeLLM은 예외를 내지 않는다)
-            questions = pool.submit(self.llm.generate_questions, self.resume, self.job, N_QUESTIONS)
-            self.say("면접을 준비하고 있습니다. 잠시만 기다려 주세요.")
-            self.questions = questions.result()
+        made = {}  # 안내 멘트를 말하는 동안 질문을 만든다(SafeLLM은 예외를 내지 않는다)
+        worker = threading.Thread(target=lambda: made.update(
+            questions=self.llm.generate_questions(self.resume, self.job, N_QUESTIONS)), name="questions", daemon=True)
+        worker.start()
+        self.say("면접을 준비하고 있습니다. 잠시만 기다려 주세요.")
+        _join(worker)  # 데몬 스레드라 Ctrl+C면 생성이 끝나기를 기다리지 않고 run()의 정리로 넘어간다
+        self.questions = made["questions"]
         self.motion.play("greet")
         self.say("준비됐습니다. 안녕하세요, 오늘 면접을 진행할 면접관입니다.")
 
@@ -318,6 +331,7 @@ class Interview:
     def goodbye(self):
         self.motion.play("greet")
         self.say("오늘 정말 수고 많으셨습니다. 다음에 또 연습해요.")
+        self.motion.wait_idle(REACT_WAIT_S)  # 정리(motion.close)가 대기 중인 인사를 버리지 않게 끝까지 보여 준다
 
     # --- LLM에 넘기는 맥락 ---
 

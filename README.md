@@ -71,7 +71,7 @@ pip install -r Image_Recognition/requirements.txt
 python -m pytest -q Image_Recognition interview
 ```
 
-- [ ] `109 passed`가 나온다(통합 37 + 이미지 72). 웹캠·마이크·로봇 없이 가짜 부품으로 면접 전체 흐름과 예외 처리를 확인한다.
+- [ ] `113 passed`가 나온다(통합 41 + 이미지 72). 웹캠·마이크·로봇 없이 가짜 부품으로 면접 전체 흐름과 예외 처리를 확인한다.
 
 ## 1단계: 흐름만 (콘솔)
 

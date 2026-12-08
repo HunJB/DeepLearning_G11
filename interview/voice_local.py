@@ -132,8 +132,10 @@ class LocalVoice:
 
     def start_recording(self, on_pause=None, on_long_silence=None):
         rate = self.rate
-        self.chunks, self.paused = [], False
-        self.pending, self.stopped, self.text = SimpleQueue(), Event(), ""
+        # 이 녹음의 버퍼는 스레드가 지역 변수로 붙잡는다. self의 것을 읽으면, 받아쓰기가 늦어 남은 스레드가
+        # 다음 녹음의 소리를 가져가고 글을 덮어쓴다
+        chunks, pending, stopped, result = [], SimpleQueue(), Event(), {"text": ""}
+        self.chunks, self.stopped, self.result, self.paused = chunks, stopped, result, False
         blocks = SimpleQueue()
         vad = Vad(on_pause, on_long_silence)
 
@@ -141,12 +143,12 @@ class LocalVoice:
             if self.paused:
                 return  # 안내 멘트 동안의 소리는 버린다
             mono = indata[:, 0].copy()
-            self.chunks.append(mono)
-            self.pending.put(mono)
+            chunks.append(mono)
+            pending.put(mono)
             blocks.put(mono)
 
         def run_vad():  # 맞장구 콜백은 오디오 스레드가 아닌 곳에서 부른다
-            while not self.stopped.is_set():
+            while not stopped.is_set():
                 try:
                     b = blocks.get(timeout=0.1)
                 except Empty:
@@ -158,9 +160,9 @@ class LocalVoice:
             try:
                 while True:
                     try:
-                        b = self.pending.get(timeout=0.15)
+                        b = pending.get(timeout=0.15)
                     except Empty:
-                        if self.stopped.is_set():
+                        if stopped.is_set():
                             break  # 녹음이 끝났고 남은 소리도 다 받았다
                         continue
                     held.append(b)
@@ -170,14 +172,14 @@ class LocalVoice:
                         while buf.size >= chunk:
                             parts.append(transcribe(self.decode, buf[:chunk], rate))
                             buf = buf[chunk:]
-                            self.text = " ".join(" ".join(parts).split())
+                            result["text"] = " ".join(" ".join(parts).split())
                         held, n = [buf], buf.size
                 if n >= rate // 4:
                     parts.append(transcribe(self.decode, np.concatenate(held), rate))
-                self.text = " ".join(" ".join(parts).split())
+                result["text"] = " ".join(" ".join(parts).split())
             except Exception as exc:
                 self.log(f"[음성] 받아쓰기 실패: {type(exc).__name__}: {exc}")
-                self.text = None
+                result["text"] = None
 
         self.stream = sd.InputStream(device=self.mic, channels=1, samplerate=rate, dtype="float32",
                                      blocksize=int(rate * BLOCK_S), callback=capture)
@@ -208,7 +210,7 @@ class LocalVoice:
             self.log(f"[음성] 받아쓰기 마무리 {time.monotonic() - t0:.1f}초")
         samples = np.concatenate(self.chunks) if self.chunks else np.empty(0, np.float32)
         return Recording(duration_s=samples.size / self.rate, audio=wav_bytes(samples, self.rate),
-                         transcript=self.text)
+                         transcript=self.result["text"])
 
     def close(self):
         if self.stream is not None:

@@ -1,6 +1,7 @@
 """통합 모듈 시험. 웹캠·마이크·로봇·LLM 없이 가짜 부품으로 면접 전체 흐름을 돌린다.
 실행(레포 최상위에서): python -m pytest -q interview
 """
+import _thread
 import io
 import json
 import subprocess
@@ -358,6 +359,61 @@ def test_check_devices_runs_checks_at_the_same_time():
     assert check_devices(SafeLLM(WaitLLM()), voice, WaitVision(), WaitMotion()) == []
 
 
+def ctrl_c_after(seconds):
+    """seconds초 뒤 메인 스레드에 Ctrl+C(KeyboardInterrupt)를 보낸다. 끝나면 cancel()."""
+    timer = threading.Timer(seconds, _thread.interrupt_main)
+    timer.start()
+    return timer
+
+
+def test_ctrl_c_during_startup_stops_at_once_and_closes_llm(monkeypatch, tmp_path):
+    """장치 점검 중(로컬 LLM 서버 준비 중) Ctrl+C: 남은 점검을 기다리지 않고 끝나며, 켜 둔 LLM 서버를 끈다."""
+    import main
+    closed = threading.Event()
+
+    class SlowLLM(MockLLM):
+        def check(self):
+            closed.wait(30)          # LocalLlm.start처럼 서버가 준비되거나 닫힐 때까지 기다린다
+
+        def close(self):
+            closed.set()
+
+    monkeypatch.setitem(main.LLMS, "slow", lambda cpu=False: SlowLLM())
+    resume = tmp_path / "resume.txt"
+    resume.write_text("자기소개서 " * 30, encoding="utf-8")
+    monkeypatch.setattr(sys, "argv", ["main.py", "--resume", str(resume), "--no-vision", "--llm", "slow"])
+    monkeypatch.setattr(main, "Keyboard", lambda: FakeKeys([]))
+    t0, timer = time.monotonic(), ctrl_c_after(0.3)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            main.main()
+    finally:
+        timer.cancel()
+    assert time.monotonic() - t0 < 5 and closed.is_set()
+
+
+def test_ctrl_c_while_preparing_does_not_wait_for_questions(tmp_path):
+    """준비 멘트 중 Ctrl+C: 질문 생성이 끝나기를 기다리지 않고 정리한다(LLM을 꺼서 생성도 멈춘다)."""
+    closed = threading.Event()
+
+    class SlowQuestions(MockLLM):
+        def generate_questions(self, resume, job, n):
+            closed.wait(30)
+            return DEFAULT_QUESTIONS[:n]
+
+        def close(self):
+            closed.set()
+
+    iv, voice, vision, motion, _ = make([], llm=SlowQuestions(), tmp_path=tmp_path)
+    t0, timer = time.monotonic(), ctrl_c_after(0.3)
+    try:
+        with pytest.raises(KeyboardInterrupt):
+            iv.run()
+    finally:
+        timer.cancel()
+    assert time.monotonic() - t0 < 5 and closed.is_set() and motion.closed and voice.closed
+
+
 # --- 모션 연동 ---
 
 class SlowBackend:
@@ -451,6 +507,33 @@ def test_keyboard():
     time.sleep(0.05)
     keys.clear()                                      # 로봇이 말하는 동안 친 입력은 버린다
     assert keys.wait(0.05) is None
+
+
+def test_goodbye_motion_is_played_before_closing(tmp_path):
+    """끝인사 모션(greet)은 정리(motion.close)가 버리지 않고 끝까지 재생한다. 말하기가 바로 끝나는 콘솔 음성에서도."""
+    class Backend:
+        def __init__(self):
+            self.played = []
+
+        def check(self):
+            return None
+
+        def play(self, motion_id, speed):
+            time.sleep(0.02)
+            self.played.append(motion_id)
+
+        def rest(self):
+            pass
+
+        def close(self):
+            pass
+
+    backend = Backend()
+    keys = FakeKeys(FULL_RUN)
+    iv = Interview(SafeLLM(MockLLM(), log=lambda m: None), FakeVoice(keys), FakeVision(), MotionPlayer(backend), keys,
+                   resume="자소서", job="공고", out_dir=tmp_path, log=lambda m: None)
+    iv.run()
+    assert backend.played[0] == "think" and backend.played[-1] == "greet"
 
 
 def test_console_voice(capsys):

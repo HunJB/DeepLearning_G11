@@ -2,6 +2,7 @@
 import importlib
 import io
 import sys
+import threading
 import time
 import types
 import wave
@@ -126,6 +127,31 @@ def test_stt_failure_gives_no_transcript(vl):
     FakeSd.streams[-1].feed(0.1, 1.0)
     rec = v.stop_recording()
     assert rec.transcript is None and any("받아쓰기 실패" in m for m in logs)
+
+
+def test_late_stt_thread_does_not_take_next_answer(vl, monkeypatch):
+    """받아쓰기가 STT_WAIT_S를 넘겨 이전 스레드가 남아도, 다음 답변의 소리·글은 다음 답변 것이다."""
+    monkeypatch.setattr(vl, "STT_CHUNK_S", 1)
+    monkeypatch.setattr(vl, "STT_WAIT_S", 0.2)
+    v = vl.LocalVoice(log=lambda m: None)
+    gate, calls = threading.Event(), []
+
+    def decode(samples):
+        calls.append(1)
+        if len(calls) == 1:
+            gate.wait(2)                         # 첫 받아쓰기만 오래 걸린다(예: GPU 메모리 부족)
+        return f"{len(samples)}"
+    v.rate, v.decode = RATE, decode
+    v.start_recording()
+    FakeSd.streams[-1].feed(0.1, 1.0)
+    v.stop_recording()                           # 0.2초 기다리다 돌아온다. 이전 스레드는 아직 받아쓰는 중
+    old = v.stt
+    v.start_recording()
+    gate.set()                                   # 이전 스레드가 깨어나 다음 녹음 중에 돈다
+    FakeSd.streams[-1].feed(0.1, 3.0)
+    rec = v.stop_recording()
+    old.join(2)
+    assert rec.transcript == "16000 16000 16000" and rec.duration_s == pytest.approx(3.0)
 
 
 def write_wav(path, seconds=0.5, rate=22050):

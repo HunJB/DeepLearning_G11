@@ -67,13 +67,17 @@ def main():
     motion = MotionPlayer(create_motion(args.motion, args.daemon_url))
 
     # 시작 전 장치 점검: 하나라도 실패하면 원인을 보여 주고 시작하지 않는다
-    problems = check_devices(llm, voice, vision, motion)
+    problems = None
+    try:
+        problems = check_devices(llm, voice, vision, motion)
+    finally:
+        if problems != []:  # 점검 실패 또는 점검 중 Ctrl+C: 켜 둔 것을 끈다(로컬 LLM 서버가 남지 않게 LLM부터)
+            llm.close()
+            motion.close()
+            vision.stop()
+            voice.close()
     if problems:
         print("장치 점검 실패:\n" + "\n".join(f"  - {p}" for p in problems))
-        motion.close()
-        vision.stop()
-        voice.close()
-        llm.close()
         sys.exit(1)
 
     interview = Interview(llm, voice, vision, motion, keys, resume, job, out_dir=args.out)
