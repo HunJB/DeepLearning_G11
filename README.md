@@ -71,8 +71,8 @@ pip install -r Image_Recognition/requirements.txt
 python -m pytest -q Image_Recognition interview
 ```
 
-- [ ] `117 passed`가 나온다(통합 45 + 이미지 72). 웹캠·마이크·로봇 없이 가짜 부품으로 면접 전체 흐름과 예외 처리를 확인한다.
-  맥 분기(`interview/test_mac.py`)도 Windows에서 함께 시험한다. 음성 모듈 패키지가 없는 가상환경이면 `116 passed, 1 skipped`가 정상이다.
+- [ ] `118 passed`가 나온다(통합 46 + 이미지 72). 웹캠·마이크·로봇 없이 가짜 부품으로 면접 전체 흐름과 예외 처리를 확인한다.
+  맥 분기(`interview/test_mac.py`)도 Windows에서 함께 시험한다. 음성 모듈 패키지가 없는 가상환경이면 `117 passed, 1 skipped`가 정상이다.
 
 ## 1단계: 흐름만 (콘솔)
 
@@ -172,7 +172,8 @@ $py main.py --resume samples/resume.txt --job samples/job.txt --voice local --ll
 
 시뮬레이터를 먼저 띄운다. 음성 모듈의 스크립트를 쓰면 웹캠을 차지하지 않게(`--no-media`) 띄운다.
 Windows는 `REACHY_SIM_DAEMON`에 `reachy-mini-daemon.exe` 경로를 넣는다([Voice_Interview/README.md](Voice_Interview/README.md)).
-macOS는 MuJoCo 화면에 `mjpython`이 필요하다. reachy-mini를 설치한 환경의 `mjpython`이 `PATH`에 없으면 `REACHY_SIM_PYTHON`에 그 경로를 넣는다.
+macOS는 MuJoCo 화면에 `mjpython`이 필요하다(`reachy-mini --sim`으로는 창이 뜨지 않는다). `mjpython`은 `pip install "reachy-mini[mujoco]"`로 함께 설치된다.
+그 환경의 `mjpython`이 `PATH`에 없으면 `REACHY_SIM_PYTHON`에 경로를 넣는다. 스크립트는 `mjpython -m reachy_mini.daemon.app.main --sim --no-media ...`로 띄운다.
 
 ```powershell
 .\Voice_Interview\scripts\start_sim.ps1

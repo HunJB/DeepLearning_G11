@@ -11,7 +11,7 @@ ready() {  # daemon answers, is running and is the MuJoCo simulation
 
 if [ -z "$(status)" ]; then
     mjpython="${REACHY_SIM_PYTHON:-$(command -v mjpython || true)}"
-    [ -n "$mjpython" ] && [ -x "$mjpython" ] || { echo 'Set REACHY_SIM_PYTHON to the mjpython of the reachy-mini environment.' >&2; exit 1; }
+    [ -n "$mjpython" ] && [ -x "$mjpython" ] || { echo 'Install "reachy-mini[mujoco]" or set REACHY_SIM_PYTHON to its mjpython.' >&2; exit 1; }
     log="$(cd "$(dirname "$0")/.." && pwd)/runtime/sim.log"
     mkdir -p "$(dirname "$log")"
     "$mjpython" -m reachy_mini.daemon.app.main --sim --no-media --fastapi-host 127.0.0.1 --fastapi-port 8000 \
