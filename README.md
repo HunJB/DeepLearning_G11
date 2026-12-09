@@ -13,6 +13,37 @@
 
 ---
 
+## Windows 설치와 통합 시연
+
+`demo.ps1`이 있는 브랜치를 받은 뒤 저장소 최상위에서 PowerShell 7을 연다. Python 3.11과 Python Launcher(`py`), Git for Windows가 필요하다. GPU 구성은 CUDA 12.8을 지원하는 NVIDIA 드라이버와 Vulkan을 사용한다. [PyTorch 설치 안내](https://pytorch.org/get-started/previous-versions/) · [Reachy Mini SDK 설치 안내](https://huggingface.co/docs/reachy_mini/en/SDK/installation)
+
+```powershell
+.\demo.ps1 Install
+.\demo.ps1 Verify
+.\demo.ps1 Demo
+```
+
+1. **Install**은 음성·비전 의존성과 Whisper·E5·로컬 Qwen 런타임을 준비한다. MeloTTS와 Reachy Mini MuJoCo는 별도 환경에 설치한다. 첫 설치에는 인터넷과 모델을 받을 디스크 공간이 필요하다. 설치 도중 끊기면 같은 명령을 다시 실행한다. `HF_HOME`을 직접 지정했다면 Verify와 Demo에서도 같은 경로를 사용한다.
+2. **Verify**는 의존성 충돌, 통합·비전·음성 테스트, 샘플 전사·검색·로컬 Qwen 질문·음성 합성을 점검한다. MuJoCo를 켜고 끄덕임과 기본 자세 복귀도 요청한다. 실패하면 터미널에 찍힌 마지막 단계와 오류를 확인한다. LLM·MeloTTS 로그는 기본 설치에서 `Voice_Interview/runtime/`에 있다.
+3. **Demo**는 샘플 자소서·채용공고를 사용해 마이크·스피커·웹캠과 MuJoCo를 연결한 면접을 실행한다. 로컬 Qwen을 사용하며, 답변을 마치면 Enter를 누른다.
+
+CPU로 실행할 PC에서는 세 명령에 모두 `-Cpu`를 붙인다. 이 옵션은 CPU PyTorch를 설치하고 Whisper와 Qwen을 CPU에서 실행한다. `-NoSimulation`은 세 명령에서 MuJoCo를 생략한다. `-SkipMelo`는 Install과 Verify에서 Windows 한국어 음성을 사용하려는 경우에 붙인다. 이 경우 Windows에 한국어 음성이 있어야 한다. 웹캠을 뺀 시연은 `Demo -NoVision`, 다른 웹캠은 `Demo -Camera 1`로 실행한다.
+
+MuJoCo SDK는 한글 경로에서 시뮬레이션 모델을 열 수 없어서 기본적으로 `%LOCALAPPDATA%\ReachyG11\.venv-sim`에 설치한다. 이 경로에 한글이 들어 있다면 `REACHY_SIM_HOME`을 쓰기 가능한 영문 경로로 지정하고 세 명령에서 같은 경로를 사용한다.
+
+### 팀원이 직접 확인할 시연 체크리스트
+
+| 확인 항목 | 시험 방법과 통과 기준 |
+|---|---|
+| 기본 실행 | `Verify`가 완료 메시지로 끝나고, `Demo`의 장치 점검이 통과한다. 설치가 끝난 뒤 한 번은 PowerShell을 새로 열어 실행한다. |
+| 마이크·스피커 | K66과 사용할 스피커를 Windows 기본 장치로 지정한다. 질문이 끝난 뒤 답변하고 Enter를 누른다. 전사에 “줄이지 않았습니다”, “15퍼센트”처럼 중요한 표현이 남는지 확인한다. 첫 답변과 두 번째 답변의 대기 시간도 기록한다. |
+| 웹캠·MuJoCo | 캘리브레이션을 마친 뒤 정면 답변과 고개를 돌린 답변을 각각 해 본다. 리포트의 정면 비율에 차이가 있고, MuJoCo에서 인사·끄덕임 등 면접 반응이 보이면 통과다. |
+| 종료·리포트 | 면접을 한 번 끝까지 진행해 `sessions/interview_*/report.txt`와 `result.json`에서 답변·피드백 근거를 확인한다. 두 번째 실행에서는 `q`와 Enter로 종료하고 마이크가 닫히는지 확인한다. |
+
+팀 공유 시 사용한 PC와 실행 옵션, 통과한 항목, 실패한 단계의 오류 메시지를 함께 남긴다.
+
+---
+
 # 팀원 테스트 안내
 
 통합 실행(`main.py`)을 **단계별로 부품을 하나씩 더해 가며** 시험한다. 앞 단계가 통과해야 다음 단계로 간다.

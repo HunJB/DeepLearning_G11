@@ -37,6 +37,7 @@ def main():
     ap.add_argument("--llm", default="mock", choices=sorted(LLMS))
     ap.add_argument("--llm-cpu", action="store_true", help="--llm qwen을 GPU 없이 CPU로 돌린다")
     ap.add_argument("--voice", default="console", choices=sorted(VOICES))
+    ap.add_argument("--stt-cpu", action="store_true", help="--voice local의 Whisper를 CPU로 돌린다")
     ap.add_argument("--motion", default="none", choices=["none", "reachy"])
     ap.add_argument("--daemon-url", default="http://127.0.0.1:8000", help="Reachy Mini 데몬 주소")
     ap.add_argument("--no-vision", action="store_true", help="웹캠 없이 진행(시선·자세 지표 없음)")
@@ -59,7 +60,7 @@ def main():
         raise SystemExit(f"LLM({args.llm})을 불러올 수 없습니다: {exc}\n"
                          "Voice_Interview/README.md대로 설치한 가상환경의 python으로 실행해 주세요.")
     try:
-        voice = create_voice(args.voice, keys)
+        voice = create_voice(args.voice, keys, stt_device="cpu" if args.stt_cpu else "auto")
     except (ImportError, OSError) as exc:  # --voice local을 음성 모듈 환경이 아닌 곳에서 실행했다(OSError: PortAudio 없음)
         raise SystemExit(f"음성 모듈({args.voice})을 불러올 수 없습니다: {exc}\n"
                          "Voice_Interview/README.md대로 설치한 가상환경의 python으로 실행해 주세요.")

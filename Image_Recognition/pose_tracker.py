@@ -54,8 +54,9 @@ def neck_ratio(ls, rs, le, re):
 
 class PoseTracker:
     def __init__(self, model_path=MODEL_PATH):
+        # Let Python open Unicode paths before passing the model to MediaPipe.
         options = vision.PoseLandmarkerOptions(
-            base_options=BaseOptions(model_asset_path=str(model_path)),
+            base_options=BaseOptions(model_asset_buffer=Path(model_path).read_bytes()),
             running_mode=vision.RunningMode.VIDEO,
             num_poses=1,  # 이전 프레임의 사람을 따라가며(추적) 찾는다. 1보다 크면 추적하지 않아 느리다
         )

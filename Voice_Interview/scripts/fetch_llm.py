@@ -21,7 +21,7 @@ def download(start):
     part = PARTS / str(start)
     if not part.exists() or part.stat().st_size != end - start + 1:
         result = subprocess.run(
-            ["curl.exe", "-fLsS", "--retry", "1", "--max-time", "65",
+            ["curl.exe", "-fLsS", "--retry", "2", "--retry-all-errors", "--max-time", "65",
              "-r", f"{start}-{end}", "-o", str(part), "-w", "%{http_code}", URL],
             capture_output=True, text=True,
         )

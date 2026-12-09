@@ -51,7 +51,7 @@ class FakeSd(types.ModuleType):
 
 
 @pytest.fixture
-def vl(monkeypatch):
+def vl(monkeypatch, tmp_path):
     """가짜 sounddevice·faster_whisper·tkinter·scipy로 voice_local을 불러온다."""
     sd = FakeSd()
     stubs = {"sounddevice": sd, "tkinter": types.ModuleType("tkinter"), "tkinter.ttk": types.ModuleType("ttk"),
@@ -68,6 +68,7 @@ def vl(monkeypatch):
         sys.modules.pop(name, None)
     FakeSd.streams = []
     mod = importlib.import_module("interview.voice_local")
+    monkeypatch.setattr(mod, "ASSET_ROOT", tmp_path)
     yield mod
     for name in ("interview.voice_local", "reachy_interview.live_stt"):
         sys.modules.pop(name, None)
@@ -193,6 +194,7 @@ def test_check(vl, monkeypatch):
 def test_registered_as_local_voice(vl):
     from interview.voice import create_voice
     assert isinstance(create_voice("local", None), vl.LocalVoice)
+    assert create_voice("local", None, stt_device="cpu").stt_device == "cpu"
 
 
 def test_full_interview_with_local_voice(vl, tmp_path, monkeypatch):

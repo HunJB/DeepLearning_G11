@@ -4,6 +4,7 @@ function Read-SimStatus {
     try { Invoke-RestMethod -Uri $url -TimeoutSec 1 } catch { $null }
 }
 
+$process = $null
 $status = Read-SimStatus
 if ($null -eq $status) {
     $exe = $env:REACHY_SIM_DAEMON
@@ -16,10 +17,12 @@ if ($null -eq $status) {
     $deadline = (Get-Date).AddSeconds(25)
     while ((Get-Date) -lt $deadline) {
         $status = Read-SimStatus
-        if ($status.state -eq 'running' -or $process.HasExited) { break }
+        if ($status.state -in ('running', 'error') -or $process.HasExited) { break }
         Start-Sleep -Milliseconds 400
     }
 }
 if ($status.state -ne 'running' -or $status.simulation_enabled -ne $true) {
-    throw 'MuJoCo simulator is not ready on local port 8000.'
+    if ($process -and !$process.HasExited) { Stop-Process -InputObject $process -ErrorAction SilentlyContinue }
+    $detail = if ($status.error) { " $($status.error)" } else { '' }
+    throw "MuJoCo simulator is not ready on local port 8000.$detail"
 }

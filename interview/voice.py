@@ -80,15 +80,17 @@ class ConsoleVoice:
         pass
 
 
-def _local_voice(keys):
+def _local_voice(keys, *, stt_device="auto"):
     from .voice_local import LocalVoice  # Whisper·sounddevice는 이 음성을 고를 때만 불러온다
-    return LocalVoice()
+    return LocalVoice(stt_device=stt_device)
 
 
 VOICES = {"console": lambda keys: ConsoleVoice(keys), "local": _local_voice}  # local: Voice_Interview(음성 담당)
 
 
-def create_voice(name, keys):
+def create_voice(name, keys, *, stt_device="auto"):
     if name not in VOICES:
         raise ValueError(f"등록되지 않은 음성 모듈: {name} (등록된 것: {', '.join(VOICES)})")
+    if name == "local":
+        return _local_voice(keys, stt_device=stt_device)
     return VOICES[name](keys)

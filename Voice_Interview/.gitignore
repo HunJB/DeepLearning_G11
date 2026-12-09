@@ -1,5 +1,6 @@
 /.venv/
 /.venv-tts/
+/.venv-sim/
 /models/
 /runtime/
 /recordings/
