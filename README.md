@@ -109,6 +109,8 @@ $env:PYTHONUTF8 = '1'
 터미널에서, 레포 최상위 폴더에서 실행한다. Apple Silicon(M1 이상) 기준이다.
 Windows와 다른 점: Whisper 받아쓰기는 CPU로 돌고(맥 GPU 지원 없음), Qwen은 맥 GPU(Metal)를 쓴다. 기본 음성은 macOS 한국어 음성(Yuna)이다.
 
+> 막히면 [docs/macfix.md](docs/macfix.md)와 터미널 출력을 AI 도우미(Claude, ChatGPT 등)에게 주고 해결을 맡긴다. AI가 따를 진단 순서·알려진 문제·코드 수정 규칙이 들어 있다.
+
 ### macOS 설치
 
 **0~2단계용**(이미지 모듈만). Homebrew가 필요하다([brew.sh](https://brew.sh)).
