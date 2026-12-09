@@ -1,7 +1,7 @@
 """음성 모듈의 로컬 Qwen LLM 연결 (--llm qwen)
 
 음성 담당이 만든 Voice_Interview의 LocalLlm(llama.cpp 서버 + Qwen3 4B)과 Search(자소서·공고 검색)를
-llm.LLM 인터페이스에 맞춰 감싼다. Voice_Interview 코드는 고치지 않는다.
+llm.LLM 인터페이스에 맞춰 감싼다. Voice_Interview 코드는 운영체제 분기(macOS 지원) 말고는 고치지 않는다.
   - 질문 생성·꼬리질문 : LocalLlm.question(음성 모듈 프롬프트) + Search.retrieve(근거 문단)
   - 내용 피드백        : LocalLlm.feedback(답변 발췌를 근거로 잘한 점·보완할 점 하나씩)
   - 감정·의도 분류, 마지막 질문 답변, 자유 질의 : 음성 모듈에 없는 단계라 여기서 프롬프트를 두고 LocalLlm.complete로 부른다

@@ -4,26 +4,26 @@ import re
 import subprocess
 from tempfile import TemporaryDirectory
 
-from .settings import ASSET_ROOT, MACOS, PROCESS_FLAGS, SCRIPT_ROOT
+from .settings import MAC, NO_WINDOW, SCRIPT_ROOT, TTS_PYTHON
 
 
 MELO_ENTRYPOINT = Path(__file__).with_name("melo_speak.py")
-SYSTEM_TTS = "macOS 한국어" if MACOS else "Windows 한국어"
+SYSTEM_VOICE = "macOS 한국어" if MAC else "Windows 한국어"
 
 
 def mac_voice():
     if voice := os.environ.get("REACHY_MAC_VOICE"):
         return voice
-    listing = run_speech(["/usr/bin/say", "-v", "?"])
-    match = re.search(r"^(.+?)[ \t]+ko[_-]KR(?:[ \t]|$)", listing, re.MULTILINE | re.IGNORECASE)
-    if match is None:
-        raise RuntimeError("macOS 시스템 설정의 손쉬운 사용에서 한국어 음성을 다운로드해 주세요.")
-    return match[1].strip()
+    listing = run_speech(["say", "-v", "?"])
+    names = [name.strip() for name in re.findall(r"^(.+?)[ \t]+ko[_-]KR(?:[ \t]|$)", listing, re.MULTILINE | re.IGNORECASE)]
+    if not names:
+        raise RuntimeError("No Korean macOS voice installed. 시스템 설정의 손쉬운 사용에서 한국어 음성을 다운로드해 주세요.")
+    return next((name for name in names if name.startswith("Yuna")), names[0])
 
 
 def run_speech(command):
     result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8",
-                            errors="replace", timeout=75, creationflags=PROCESS_FLAGS)
+                            errors="replace", timeout=75, **NO_WINDOW)
     if result.returncode:
         raise RuntimeError((result.stderr or result.stdout).strip()[-650:])
     return result.stdout
@@ -58,11 +58,10 @@ def synthesize(text, path, engine):
         content = Path(temp) / "text.txt"
         content.write_text(spoken_text(text), encoding="utf-8")
         if engine == "MeloTTS":
-            command = [str(ASSET_ROOT / ".venv-tts/Scripts/python.exe"), str(MELO_ENTRYPOINT)]
-        elif MACOS:
-            aiff = Path(temp) / "speech.aiff"
-            run_speech(["/usr/bin/say", "-v", mac_voice(), "-f", str(content), "-o", str(aiff)])
-            run_speech(["/usr/bin/afconvert", "-f", "WAVE", "-d", "LEI16", str(aiff), str(path)])
+            command = [str(TTS_PYTHON), str(MELO_ENTRYPOINT)]
+        elif MAC:
+            run_speech(["say", "-v", mac_voice(), "--file-format=WAVE", "--data-format=LEI16@22050",
+                        "-o", str(path), "-f", str(content)])
             return
         else:
             command = ["powershell.exe", "-NoProfile", "-File", str(SCRIPT_ROOT / "speak.ps1")]

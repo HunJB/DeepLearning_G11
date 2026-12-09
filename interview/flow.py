@@ -55,7 +55,9 @@ def _join(thread):
 def check_devices(llm, voice, vision, motion):
     """시작 전 장치 점검(기획안). 문제 목록을 돌려준다. 비어 있으면 시작해도 된다. 카메라는 여기서 켠다.
     서로 기다릴 이유가 없어 동시에 한다(모델 불러오기·LLM 서버 시작 등 가장 느린 것만큼만 걸린다).
-    점검 스레드는 데몬이라, 점검 중 Ctrl+C로 끝내면 남은 점검을 기다리지 않는다(켠 것은 main.py가 끈다)."""
+    점검 스레드는 데몬이라, 점검 중 Ctrl+C로 끝내면 남은 점검을 기다리지 않는다(켠 것은 main.py가 끈다).
+    카메라만은 부른 스레드(메인)에서 연다: macOS의 OpenCV는 카메라 권한을 메인 스레드에서만 물을 수 있어,
+    처음 실행할 때 다른 스레드에서 열면 권한 창 없이 실패한다."""
     def start_vision():
         try:
             vision.start()
@@ -71,9 +73,10 @@ def check_devices(llm, voice, vision, motion):
         except Exception as exc:
             results[name] = f"{type(exc).__name__}: {exc}"
 
-    threads = [threading.Thread(target=run, args=part, name=f"check-{part[0]}", daemon=True) for part in parts]
+    threads = [threading.Thread(target=run, args=part, name=f"check-{part[0]}", daemon=True) for part in parts[1:]]
     for t in threads:
         t.start()
+    run(*parts[0])  # 카메라(위 설명)
     for t in threads:
         _join(t)
     return [f"{name}: {results[name]}" for name, _ in parts if results[name]]

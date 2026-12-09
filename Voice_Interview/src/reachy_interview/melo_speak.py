@@ -13,7 +13,8 @@ def load_voice():
     os.environ.setdefault("USE_TF", "0")
     # Melo imports its Japanese front end even for Korean synthesis.
     # Use the installed lite dictionary through an ASCII Windows path.
-    cache = Path(os.environ["LOCALAPPDATA"]) / "ReachyVoice"
+    base = Path(os.environ["LOCALAPPDATA"]) if os.name == "nt" else Path.home() / "Library/Caches"  # macOS
+    cache = base / "ReachyVoice"
     dictionary = cache / "unidic-lite"
     if not (dictionary / "sys.dic").is_file():
         copytree(unidic_lite.DICDIR, dictionary, dirs_exist_ok=True)

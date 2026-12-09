@@ -1,6 +1,6 @@
 """음성 모듈 연결 (Voice_Interview/, --voice local)
 
-음성 담당이 만든 Voice_Interview의 부품을 Voice 인터페이스(voice.py)에 맞춰 감싼다. Voice_Interview 코드는 고치지 않는다.
+음성 담당이 만든 Voice_Interview의 부품을 Voice 인터페이스(voice.py)에 맞춰 감싼다. Voice_Interview 코드는 운영체제 분기(macOS 지원) 말고는 고치지 않는다.
   - 받아쓰기 : live_stt.load_backend(Whisper small) + live_stt.transcribe. 녹음하면서 25초 단위로 받아쓰고, 끝나면 남은 부분만
                (음성 모듈 live_stt.listen과 같은 방식. 화면용 중간 받아쓰기는 하지 않는다: CPU를 이미지 분석과 나눠 쓰므로)
   - TTS      : MeloTTS 워커 또는 운영체제의 한국어 음성(tts.synthesize)
@@ -27,8 +27,8 @@ if str(VOICE_SRC) not in sys.path:
 import sounddevice as sd  # noqa: E402
 from reachy_interview.live_stt import WHISPER, load_backend, transcribe  # noqa: E402
 from reachy_interview.melo_worker import MeloWorker  # noqa: E402
-from reachy_interview.settings import ASSET_ROOT, MACOS  # noqa: E402
-from reachy_interview.tts import MELO_ENTRYPOINT, SYSTEM_TTS, spoken_text, synthesize  # noqa: E402
+from reachy_interview.settings import ASSET_ROOT, TTS_PYTHON  # noqa: E402
+from reachy_interview.tts import MELO_ENTRYPOINT, SYSTEM_VOICE, spoken_text, synthesize  # noqa: E402
 
 WHISPER_MODEL = "small"   # 음성 모듈 데모와 같은 모델
 BLOCK_S = 0.05            # 마이크 콜백 한 번의 길이
@@ -37,6 +37,7 @@ PAUSE_S = 0.7             # 말하다 이만큼 조용하면 짧은 멈춤 → o
 LONG_SILENCE_S = 5.0      # 이만큼 말이 없으면 긴 침묵 → on_long_silence(안테나). 초깃값
 STT_CHUNK_S = 25         # 녹음 중 이 길이가 찰 때마다 받아쓴다(음성 모듈과 같다)
 STT_WAIT_S = 60.0         # 답변이 끝난 뒤 남은 받아쓰기를 기다리는 최대 시간
+MIC_TEST_S = 0.3          # 장치 점검 때 이만큼 녹음해 소리가 들어오는지 본다
 
 
 class Vad:
@@ -82,7 +83,7 @@ class LocalVoice:
         self.stt_device = stt_device
         self.log = log
         self.decode = None                # check()에서 Whisper를 불러온다(첫 답변이 느려지지 않게)
-        self.has_melo = not MACOS and (ASSET_ROOT / ".venv-tts/Scripts/python.exe").is_file()
+        self.has_melo = TTS_PYTHON.is_file()
         self.melo = MeloWorker(ASSET_ROOT, MELO_ENTRYPOINT) if self.has_melo else None
         self.stream = None
         self.paused = False
@@ -93,6 +94,11 @@ class LocalVoice:
         if not any(d["max_input_channels"] for d in sd.query_devices()):
             return "마이크를 찾을 수 없습니다."
         self.rate = int(sd.query_devices(self.mic, "input")["default_samplerate"])
+        # macOS는 마이크 권한이 없으면 오류 없이 0만 보낸다. 실제 마이크는 0만 나오는 일이 없다
+        test = sd.rec(int(self.rate * MIC_TEST_S), samplerate=self.rate, channels=1, device=self.mic, blocking=True)
+        if not np.any(test):
+            return ("마이크에서 소리가 들어오지 않습니다. macOS면 시스템 설정 > 개인정보 보호 및 보안 > 마이크에서 "
+                    "터미널(또는 실행 중인 앱)의 권한을 켜 주세요. 마이크 음소거도 확인하세요.")
         device = self.stt_device
         if device == "auto":
             import ctranslate2
@@ -113,9 +119,9 @@ class LocalVoice:
                 self.melo.synthesize(spoken_text(text), path)
                 return "MeloTTS"
             except Exception as exc:
-                self.log(f"[음성] MeloTTS 실패, {SYSTEM_TTS} 음성 사용: {exc}")
-        synthesize(text, path, SYSTEM_TTS)
-        return SYSTEM_TTS
+                self.log(f"[음성] MeloTTS 실패, {SYSTEM_VOICE} 음성 사용: {exc}")
+        synthesize(text, path, SYSTEM_VOICE)
+        return SYSTEM_VOICE
 
     def say(self, text):
         print(f"[로봇] {text}", flush=True)

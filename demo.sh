@@ -75,10 +75,10 @@ if [ "$action" = install ]; then
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from reachy_interview.tts import SYSTEM_TTS, synthesize
+from reachy_interview.tts import SYSTEM_VOICE, synthesize
 
 with TemporaryDirectory() as folder:
-    synthesize("안녕하세요.", Path(folder) / "check.wav", SYSTEM_TTS)
+    synthesize("안녕하세요.", Path(folder) / "check.wav", SYSTEM_VOICE)
 PY
     "$python" -m pip install 'torch==2.11.0' \
         -r "$repo/Voice_Interview/requirements.txt" -r "$repo/Image_Recognition/requirements.txt"

@@ -12,8 +12,8 @@ from .interview_demo import FIRST_QUESTION
 from .llm import LocalLlm
 from .rag import Search
 from .melo_worker import MeloWorker
-from .settings import ASSET_ROOT, MACOS
-from .tts import MELO_ENTRYPOINT, SYSTEM_TTS, spoken_text, synthesize
+from .settings import ASSET_ROOT, WHISPER_DEVICE
+from .tts import MELO_ENTRYPOINT, SYSTEM_VOICE, spoken_text, synthesize
 from .live_stt import load_backend, WHISPER
 
 
@@ -25,8 +25,7 @@ ANSWER = "저는 면접 로봇 프로젝트에서 한국어 음성 인식을 맡
 
 def main():
     parser = argparse.ArgumentParser()
-    engines = (SYSTEM_TTS,) if MACOS else (SYSTEM_TTS, "MeloTTS")
-    parser.add_argument("--tts", choices=engines, default=SYSTEM_TTS)
+    parser.add_argument("--tts", choices=(SYSTEM_VOICE, "MeloTTS"), default=SYSTEM_VOICE)
     parser.add_argument("--output", type=Path)
     parser.add_argument("--cpu", action="store_true")
     options = parser.parse_args()
@@ -43,7 +42,7 @@ def main():
         with TemporaryDirectory(prefix="reachy_demo_check_") as temp:
             raw = Path(temp) / "answer.wav"
             make_audio(ANSWER, raw)
-            decode, processor = load_backend(WHISPER, "small", "cpu" if options.cpu or MACOS else "cuda")
+            decode, processor = load_backend(WHISPER, "small", "cpu" if options.cpu else WHISPER_DEVICE)
             start = perf_counter()
             transcript = decode(decode_audio(str(raw), sampling_rate=16000))
             asr_ms = round((perf_counter() - start) * 1000)

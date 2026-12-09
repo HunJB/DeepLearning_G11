@@ -14,7 +14,7 @@ from faster_whisper import WhisperModel
 from faster_whisper.vad import VadOptions, get_speech_timestamps
 from scipy.signal import resample_poly
 
-from .settings import MACOS, MODEL_ROOT, load_settings
+from .settings import MAC, MODEL_ROOT, load_settings
 
 
 WHISPER = "Whisper"
@@ -85,7 +85,7 @@ def load_whisper_model(whisper_model, device):
             paths = os.environ["PATH"].split(os.pathsep)
             if libraries not in paths:
                 os.environ["PATH"] = libraries + os.pathsep + os.environ["PATH"]
-    compute_type = "auto" if MACOS else ("float16" if use_gpu else "int8")
+    compute_type = "auto" if MAC else ("float16" if use_gpu else "int8")
     model = WhisperModel(whisper_model, device="cuda" if use_gpu else "cpu", compute_type=compute_type)
 
     return model, "GPU" if use_gpu else "CPU"

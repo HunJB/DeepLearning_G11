@@ -359,6 +359,18 @@ def test_check_devices_runs_checks_at_the_same_time():
     assert check_devices(SafeLLM(WaitLLM()), voice, WaitVision(), WaitMotion()) == []
 
 
+def test_check_devices_opens_camera_on_calling_thread():
+    """macOS OpenCV는 카메라 권한을 메인 스레드에서만 물을 수 있다. 카메라는 점검을 부른 스레드에서 연다."""
+    opened_on = []
+
+    class ThreadVision(NullVision):
+        def start(self):
+            opened_on.append(threading.current_thread())
+
+    assert check_devices(SafeLLM(MockLLM()), FakeVoice(FakeKeys([])), ThreadVision(), FakeMotion()) == []
+    assert opened_on == [threading.current_thread()]
+
+
 def ctrl_c_after(seconds):
     """seconds초 뒤 메인 스레드에 Ctrl+C(KeyboardInterrupt)를 보낸다. 끝나면 cancel()."""
     timer = threading.Timer(seconds, _thread.interrupt_main)

@@ -1,1 +1,2 @@
 demo.sh text eol=lf
+Voice_Interview/scripts/*.sh text eol=lf

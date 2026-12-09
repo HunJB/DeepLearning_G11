@@ -5,7 +5,6 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
-import sys
 
 
 ROOT = Path(os.environ.get("REACHY_VOICE_HOME", Path(__file__).resolve().parents[1])).resolve()
@@ -22,7 +21,7 @@ def download(start):
     part = PARTS / str(start)
     if not part.exists() or part.stat().st_size != end - start + 1:
         result = subprocess.run(
-            ["curl.exe" if sys.platform == "win32" else "curl",
+            ["curl.exe" if os.name == "nt" else "curl",
              "-fLsS", "--retry", "2", "--retry-all-errors", "--max-time", "65",
              "-r", f"{start}-{end}", "-o", str(part), "-w", "%{http_code}", URL],
             capture_output=True, text=True,

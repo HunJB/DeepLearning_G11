@@ -6,6 +6,8 @@ from queue import Empty, Queue
 import subprocess
 from threading import Event, Lock, Thread
 
+from .settings import NO_WINDOW, VENV_PYTHON
+
 
 class MeloWorker:
     def __init__(self, root, entrypoint):
@@ -37,10 +39,10 @@ class MeloWorker:
                "HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1"}
         with (runtime / "melo.log").open("w", encoding="utf-8") as log:
             self.process = subprocess.Popen(
-                [str(self.root / ".venv-tts/Scripts/python.exe"),
+                [str(self.root / ".venv-tts" / VENV_PYTHON),
                  str(self.entrypoint), "--worker"],
                 stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log,
-                encoding="utf-8", env=env, creationflags=subprocess.CREATE_NO_WINDOW,
+                encoding="utf-8", env=env, **NO_WINDOW,
             )
         process = self.process
         if self.closed.is_set():

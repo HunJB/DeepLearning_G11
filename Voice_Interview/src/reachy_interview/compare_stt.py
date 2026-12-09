@@ -11,7 +11,7 @@ from time import perf_counter
 from faster_whisper.audio import decode_audio
 
 from .live_stt import QWEN, WHISPER, load_backend, load_whisper_model, transcribe_whisper
-from .settings import load_settings
+from .settings import WHISPER_DEVICE, load_settings
 
 
 def compare_vad(paths, device):
@@ -38,7 +38,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("audio", type=Path, nargs="+")
     parser.add_argument("--vad", action="store_true", help="Whisper VAD 설정 세 가지 비교")
-    parser.add_argument("--device", choices=("cuda", "cpu"), default="cuda")
+    parser.add_argument("--device", choices=("cuda", "cpu"), default=WHISPER_DEVICE)
     args = parser.parse_args()
     for path in args.audio:
         if not path.is_file():
