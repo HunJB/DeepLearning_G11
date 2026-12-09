@@ -3,8 +3,8 @@
   python main.py --resume 자소서.txt [--job 채용공고.txt] [--llm mock] [--voice console] [--motion none|reachy] [--no-vision]
 
 흐름은 interview/flow.py, 각 모듈 연결은 interview/ 아래 파일에 있다.
-  - LLM   : --llm qwen이면 음성 모듈의 로컬 Qwen(Windows, --llm-cpu로 CPU). mock이면 모의 LLM(낱말 규칙)
-  - 음성   : --voice local이면 Voice_Interview(마이크·Whisper·MeloTTS, Windows). console이면 화면 출력·키보드 입력
+  - LLM   : --llm qwen이면 음성 모듈의 로컬 Qwen(Windows·macOS, --llm-cpu로 CPU). mock이면 모의 LLM(낱말 규칙)
+  - 음성   : --voice local이면 Voice_Interview(마이크·Whisper·MeloTTS, Windows·macOS). console이면 화면 출력·키보드 입력
   - 모션   : --motion reachy면 Reachy Mini 데몬(시뮬레이터 포함)에 연결한다. none이면 화면에 모션 이름만 찍는다
   - 이미지 : Image_Recognition/vision.py. --no-vision이면 웹캠 없이 진행한다(시선·자세 지표 없음)
 Enter로 답변을 끝내고, q+Enter로 언제든 면접을 끝낸다.

@@ -22,7 +22,7 @@
 | [0](#0단계-설치와-자동-시험) | 설치, 자동 시험 | 아무 PC | 10분 |
 | [1](#1단계-흐름만-콘솔) | 면접 흐름(키보드로 답변) | 아무 PC | 5분 |
 | [2](#2단계-웹캠-이미지-모듈) | + 웹캠(시선·자세) | 웹캠 | 10분 |
-| [3](#3단계-마이크스피커-음성-모듈) | + 마이크·스피커(음성 모듈), 로컬 Qwen LLM | **Windows**, 음성 모듈 설치(GPU 권장) | 35분 |
+| [3](#3단계-마이크스피커-음성-모듈) | + 마이크·스피커(음성 모듈), 로컬 Qwen LLM | Windows(GPU 권장) 또는 macOS(Apple Silicon), 음성 모듈 설치 | 35분 |
 | [4](#4단계-시뮬레이터-모션) | + Reachy Mini 시뮬레이터 모션 | Reachy Mini SDK | 15분 |
 | [5](#5단계-전부-함께-시연-구성) | 전부 함께(시연 구성) | 시연 노트북 | 15분 |
 
@@ -71,7 +71,8 @@ pip install -r Image_Recognition/requirements.txt
 python -m pytest -q Image_Recognition interview
 ```
 
-- [ ] `113 passed`가 나온다(통합 41 + 이미지 72). 웹캠·마이크·로봇 없이 가짜 부품으로 면접 전체 흐름과 예외 처리를 확인한다.
+- [ ] `117 passed`가 나온다(통합 45 + 이미지 72). 웹캠·마이크·로봇 없이 가짜 부품으로 면접 전체 흐름과 예외 처리를 확인한다.
+  맥 분기(`interview/test_mac.py`)도 Windows에서 함께 시험한다. 음성 모듈 패키지가 없는 가상환경이면 `116 passed, 1 skipped`가 정상이다.
 
 ## 1단계: 흐름만 (콘솔)
 
@@ -104,15 +105,22 @@ python main.py --resume samples/resume.txt --job samples/job.txt
 
 ## 3단계: 마이크·스피커 (음성 모듈)
 
-**Windows**에서 음성 모듈의 가상환경으로 실행한다.
+Windows 또는 macOS에서 음성 모듈의 가상환경으로 실행한다. 아래 명령은 Windows(PowerShell)와 macOS(터미널)를 나눠 적었다.
 
-1. [Voice_Interview/README.md](Voice_Interview/README.md)의 설치를 마친다(가상환경, CUDA PyTorch, `prepare_assets.ps1`, MeloTTS는 선택).
-2. 같은 가상환경에 이미지 모듈 패키지를 한 번 더 설치한다. PowerShell, 레포 최상위에서:
+1. [Voice_Interview/README.md](Voice_Interview/README.md)의 설치를 마친다.
+   - Windows: 가상환경, CUDA PyTorch, `prepare_assets.ps1`, MeloTTS는 선택
+   - macOS: 같은 문서의 [macOS](Voice_Interview/README.md#macos) 절(`python-tk@3.11`, 일반 PyTorch, `prepare_assets.sh`, 한국어 음성 Yuna)
+2. 같은 가상환경에 이미지 모듈 패키지를 한 번 더 설치한다. 레포 최상위에서:
 
 ```powershell
 $py = "Voice_Interview\.venv\Scripts\python.exe"   # 기존 환경을 쓰면 "$env:REACHY_VOICE_HOME\.venv\Scripts\python.exe"
 & $py -m pip install -r Image_Recognition\requirements.txt
 $env:PYTHONUTF8 = '1'
+```
+
+```bash
+py=Voice_Interview/.venv/bin/python   # macOS
+$py -m pip install -r Image_Recognition/requirements.txt
 ```
 
 3. 먼저 웹캠 없이 음성만:
@@ -121,7 +129,12 @@ $env:PYTHONUTF8 = '1'
 & $py main.py --resume samples\resume.txt --job samples\job.txt --voice local --no-vision
 ```
 
-- [ ] 시작할 때 `[음성] Whisper small · GPU 준비`(GPU가 없으면 `CPU`)와 `[음성] TTS MeloTTS 준비`(또는 `Windows 한국어`)가 나온다
+```bash
+$py main.py --resume samples/resume.txt --job samples/job.txt --voice local --no-vision   # macOS
+```
+
+- [ ] 시작할 때 `[음성] Whisper small · GPU 준비`(GPU가 없거나 macOS면 `CPU`)와 `[음성] TTS MeloTTS 준비`(또는 `Windows 한국어`·`macOS 한국어`)가 나온다
+- [ ] macOS: 처음 실행할 때 마이크 권한을 물으면 허용한다. `마이크에서 소리가 들어오지 않습니다`가 나오면 권한을 켜고 터미널을 다시 연다
 - [ ] 로봇 말이 **스피커로 끝까지** 나오고, 다 끝난 뒤에 `(답변이 끝나면 Enter…)`가 나온다
 - [ ] 답변 대본을 **말로** 하고 Enter. 표의 기대 반응이 나온다(받아쓰기가 틀리면 반응이 달라질 수 있다. 그때는 아래 받아쓰기를 기록)
 - [ ] 답변 중 잠깐(1초쯤) 멈추면 `[모션] nod`(맞장구)가 찍힌다. 5초 넘게 말이 없으면 `[모션] antenna_wiggle`
@@ -131,11 +144,15 @@ $env:PYTHONUTF8 = '1'
 
 4. 웹캠까지 함께: `--no-vision`을 빼고 한 번 더. 2단계 항목도 함께 본다.
 
-5. **로컬 Qwen LLM**(음성 모듈의 llama.cpp + Qwen3 4B). `prepare_assets.ps1`로 모델·런타임을 받아 두었어야 한다.
-   GPU(Vulkan)가 없으면 `--llm-cpu`를 붙인다. 이번에는 대본 없이 **자기 이야기로 자유롭게** 답한다.
+5. **로컬 Qwen LLM**(음성 모듈의 llama.cpp + Qwen3 4B). `prepare_assets.ps1`(macOS는 `prepare_assets.sh`)로 모델·런타임을 받아 두었어야 한다.
+   Windows에서 GPU(Vulkan)가 없으면 `--llm-cpu`를 붙인다(macOS는 Metal GPU를 쓰므로 붙이지 않는다). 이번에는 대본 없이 **자기 이야기로 자유롭게** 답한다.
 
 ```powershell
 & $py main.py --resume samples\resume.txt --job samples\job.txt --voice local --llm qwen
+```
+
+```bash
+$py main.py --resume samples/resume.txt --job samples/job.txt --voice local --llm qwen   # macOS
 ```
 
 - [ ] 장치 점검에서 LLM 서버가 뜬다(처음엔 모델을 불러오느라 오래 걸린다. 실패하면 `장치 점검 실패: LLM: ...` → `Voice_Interview/runtime/server.log`를 음성 담당에게)
@@ -148,19 +165,24 @@ $env:PYTHONUTF8 = '1'
 - [ ] "마지막으로 궁금한 점"에 공고에 없는 걸 물으면(예: 연봉) **지어내지 않고** 확인이 어렵다고 답한다
 - [ ] 종합 피드백의 "잘한 점은 N번 답변의 ‘…’"에서 **N번과 인용한 말이 실제 답변과 맞는다**
 - [ ] 정면 비율·자세·군말 숫자가 `report.txt`의 `카메라 측정 결과`와 같다(숫자는 LLM이 아니라 측정값으로 만든다)
-- [ ] 끝나거나 `q`로 끝낸 뒤 작업 관리자에 `llama-server.exe`가 남아 있지 않다
+- [ ] 끝나거나 `q`로 끝낸 뒤 `llama-server`가 남아 있지 않다(Windows: 작업 관리자의 `llama-server.exe`, macOS: `pgrep llama-server`가 아무것도 출력하지 않는다)
 - [ ] 질문 생성(시작 전), 답변 뒤 반응까지, 피드백까지 걸린 시간을 기록한다
 
 ## 4단계: 시뮬레이터 (모션)
 
 시뮬레이터를 먼저 띄운다. 음성 모듈의 스크립트를 쓰면 웹캠을 차지하지 않게(`--no-media`) 띄운다.
-`REACHY_SIM_DAEMON`에 `reachy-mini-daemon.exe` 경로를 넣는다([Voice_Interview/README.md](Voice_Interview/README.md)).
+Windows는 `REACHY_SIM_DAEMON`에 `reachy-mini-daemon.exe` 경로를 넣는다([Voice_Interview/README.md](Voice_Interview/README.md)).
+macOS는 MuJoCo 화면에 `mjpython`이 필요하다. reachy-mini를 설치한 환경의 `mjpython`이 `PATH`에 없으면 `REACHY_SIM_PYTHON`에 그 경로를 넣는다.
 
 ```powershell
 .\Voice_Interview\scripts\start_sim.ps1
 ```
 
-(macOS·Linux는 다른 터미널에서 `reachy-mini-daemon --sim`. `--mockup-sim`은 웹캠을 차지하므로 쓰지 않는다.)
+```bash
+Voice_Interview/scripts/start_sim.sh   # macOS
+```
+
+(Linux는 다른 터미널에서 `reachy-mini-daemon --sim --no-media`. `--mockup-sim`은 웹캠을 차지하므로 쓰지 않는다.)
 
 ```bash
 python main.py --resume samples/resume.txt --job samples/job.txt --no-vision --motion reachy
@@ -172,10 +194,14 @@ python main.py --resume samples/resume.txt --job samples/job.txt --no-vision --m
 
 ## 5단계: 전부 함께 (시연 구성)
 
-시연 노트북에서 웹캠·마이크·시뮬레이터를 모두 켠다(Windows, 음성 모듈 가상환경).
+시연 노트북에서 웹캠·마이크·시뮬레이터를 모두 켠다(Windows 또는 macOS, 음성 모듈 가상환경).
 
 ```powershell
 & $py main.py --resume samples\resume.txt --job samples\job.txt --voice local --llm qwen --motion reachy
+```
+
+```bash
+$py main.py --resume samples/resume.txt --job samples/job.txt --voice local --llm qwen --motion reachy   # macOS
 ```
 
 - [ ] 끝까지 진행된다(`--llm qwen`이라 대본과 반응은 다를 수 있다. 끝까지 멈추지 않는지가 핵심)
@@ -187,7 +213,7 @@ python main.py --resume samples/resume.txt --job samples/job.txt --no-vision --m
 단계마다 아래를 팀 채널에 올린다. 실패한 항목이 있으면 **터미널 출력 전체**를 같이 올린다(`report.txt`는 받아쓰기가 있으니 팀 안에서만).
 
 ```
-[단계] 3 / OS: Windows 11 / GPU: RTX 3060 / 웹캠: 노트북 내장 / 마이크: 헤드셋
+[단계] 3 / OS: Windows 11 (또는 macOS 15, M2) / GPU: RTX 3060 / 웹캠: 노트북 내장 / 마이크: 헤드셋
 [통과] 장치 점검, TTS 재생, 맞장구, ...
 [실패] (항목) — (실제로 나온 것)
 [받아쓰기 마무리] 1.2 / 0.9 / 1.5 / ... 초
@@ -203,9 +229,12 @@ python main.py --resume samples/resume.txt --job samples/job.txt --no-vision --m
 | `장치 점검 실패: 카메라: 웹캠을 열 수 없습니다` | 화상 회의·카메라 앱·`--mockup-sim` 시뮬레이터처럼 웹캠을 쓰는 프로그램을 끈다. 그래도 안 되면 `--camera 1` |
 | `장치 점검 실패: 카메라: 웹캠에서 영상이 오지 않습니다` | macOS: 시스템 설정 → 개인정보 보호 및 보안 → 카메라에서 터미널을 켜고 터미널을 다시 연다 |
 | `음성 모듈(local)을 불러올 수 없습니다` | 음성 모듈 가상환경의 python(`$py`)으로 실행했는지 확인한다(3단계 2번) |
-| `장치 점검 실패: 마이크·스피커: ...` | Windows 사운드 설정에서 기본 입력·출력 장치를 확인한다. 메시지를 그대로 공유한다 |
-| `[음성] MeloTTS 실패, Windows 음성 사용` | MeloTTS 설치 문제. 면접은 Windows 음성으로 계속된다. `Voice_Interview/runtime/melo.log`를 음성 담당에게 |
-| Whisper를 처음 불러올 때 오래 걸리거나 실패 | `Voice_Interview\scripts\prepare_assets.ps1`로 모델을 미리 받는다 |
+| `장치 점검 실패: 마이크·스피커: ...` | Windows 사운드 설정(macOS: 시스템 설정 → 사운드)에서 기본 입력·출력 장치를 확인한다. 메시지를 그대로 공유한다 |
+| `장치 점검 실패: 마이크·스피커: 마이크에서 소리가 들어오지 않습니다` | macOS: 시스템 설정 → 개인정보 보호 및 보안 → 마이크에서 터미널을 켜고 터미널을 다시 연다. 마이크 음소거도 확인한다 |
+| `No Korean macOS voice installed` | macOS: 시스템 설정 → 손쉬운 사용 → 읽기 및 말하기 → 시스템 음성 → 음성 관리에서 Yuna를 받는다 |
+| `장치 점검 실패: LLM: 로컬 LLM 런타임 또는 모델 파일을 찾을 수 없습니다` | `prepare_assets.ps1`(macOS는 `prepare_assets.sh`. Homebrew `llama.cpp`를 설치한다)을 실행한다 |
+| `[음성] MeloTTS 실패, Windows 한국어 음성 사용`(macOS는 `macOS 한국어`) | MeloTTS 설치 문제. 면접은 운영체제 음성으로 계속된다. `Voice_Interview/runtime/melo.log`를 음성 담당에게 |
+| Whisper를 처음 불러올 때 오래 걸리거나 실패 | `Voice_Interview\scripts\prepare_assets.ps1`(macOS는 `Voice_Interview/scripts/prepare_assets.sh`)로 모델을 미리 받는다 |
 | 캘리브레이션이 두 번 다 실패 | 1 m 안, 얼굴·어깨가 보이게, 측정 5초 동안 말하지 말고 가만히. 어두우면 조명을 켠다 |
 | `장치 점검 실패: 로봇: ...` | 시뮬레이터(데몬)가 `127.0.0.1:8000`에서 떠 있는지 확인한다(4단계) |
 | `자소서가 너무 짧습니다` | 자소서는 100자 이상이어야 한다. 먼저 `samples/resume.txt`로 시험한다 |
@@ -215,8 +244,8 @@ python main.py --resume samples/resume.txt --job samples/job.txt --no-vision --m
 | 옵션 | 뜻 | 지금 고를 수 있는 값 |
 |---|---|---|
 | `--resume` / `--job` | 자소서(필수, UTF-8, 100자 이상) / 채용공고(선택) 텍스트 파일 | |
-| `--llm` | 쓸 LLM | `mock`(모의 LLM, 기본), `qwen`(음성 모듈의 로컬 Qwen3 4B, Windows). `--llm-cpu`면 GPU 없이 |
-| `--voice` | 쓸 음성 모듈 | `console`(화면 출력·키보드 입력, 기본), `local`(음성 모듈, Windows) |
+| `--llm` | 쓸 LLM | `mock`(모의 LLM, 기본), `qwen`(음성 모듈의 로컬 Qwen3 4B, Windows·macOS). `--llm-cpu`면 GPU 없이 |
+| `--voice` | 쓸 음성 모듈 | `console`(화면 출력·키보드 입력, 기본), `local`(음성 모듈, Windows·macOS) |
 | `--motion` | 모션 백엔드 | `none`(화면에 모션 이름만, 기본), `reachy`(데몬 `--daemon-url`, 기본 `http://127.0.0.1:8000`) |
 | `--no-vision` | 웹캠 없이 진행 | 캘리브레이션·복장 점검을 건너뛰고 시선·자세 지표 없이 피드백 |
 | `--camera` | 웹캠 번호 | 기본 `0` |

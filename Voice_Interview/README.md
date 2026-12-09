@@ -27,6 +27,34 @@ MeloTTS를 처음 준비할 때는 PowerShell 7에서 `./scripts/setup_melo.ps1`
 
 MuJoCo를 사용하려면 `REACHY_SIM_DAEMON`에 SDK의 `reachy-mini-daemon.exe` 경로를 설정한 후 `run.ps1 -Simulation`을 실행한다. 이미 `127.0.0.1:8000`에서 실행 중인 MuJoCo를 재사용할 수 있다. 이 모션 어댑터는 데몬이 시뮬레이션이라고 응답할 때만 자세를 보낸다.
 
+### macOS
+
+Apple Silicon 맥에서는 같은 코드가 다음 차이로 동작한다(맥 실기기 검증 전, Linux에서 맥 분기만 시험함).
+
+| 항목 | Windows | macOS |
+| --- | --- | --- |
+| 스크립트 | `scripts/*.ps1` | `scripts/*.sh`(같은 이름) |
+| 가상환경 Python | `.venv\Scripts\python.exe` | `.venv/bin/python` |
+| llama.cpp | `runtime/llama`의 Vulkan 빌드 | Homebrew `llama.cpp`(Metal, `PATH`의 `llama-server`) |
+| Whisper | GPU(CUDA) | CPU(int8). CTranslate2에 맥 GPU 백엔드가 없다 |
+| 기본 음성 | Windows 한국어 음성(`speak.ps1`) | macOS `say`의 한국어 음성(Yuna 우선) |
+| MuJoCo 데몬 | `reachy-mini-daemon.exe` | `mjpython -m reachy_mini.daemon.app.main`(맥 MuJoCo 화면은 `mjpython`이 필요) |
+
+```bash
+brew install python@3.11 python-tk@3.11   # tkinter가 함께 있어야 한다(받아쓰기 모듈이 불러온다)
+python3.11 -m venv .venv
+.venv/bin/python -m pip install torch       # 맥은 일반 PyTorch(CUDA 없음)
+.venv/bin/python -m pip install -r requirements.txt
+scripts/prepare_assets.sh                   # Qwen GGUF, brew llama.cpp, e5, Whisper
+scripts/run.sh                              # --simulation, --llm-cpu
+```
+
+- 한국어 음성이 없으면 시스템 설정 → 손쉬운 사용 → 읽기 및 말하기 → 시스템 음성 → 음성 관리에서 **Yuna**를 받는다. `say -v '?' | grep ko_KR`로 확인한다.
+- MeloTTS는 선택이다: `scripts/setup_melo.sh`. 실패해도 macOS 음성으로 진행된다.
+- 처음 마이크를 열 때 터미널의 마이크 권한을 묻는다. 거부했으면 시스템 설정 → 개인정보 보호 및 보안 → 마이크에서 켜고 터미널을 다시 연다.
+- 시뮬레이터: reachy-mini를 설치한 환경의 `mjpython`이 `PATH`에 없으면 `REACHY_SIM_PYTHON`에 그 경로를 넣고 `scripts/start_sim.sh`.
+- 검증 명령은 아래 PowerShell 명령과 같다. `PYTHONPATH=src .venv/bin/python -m unittest discover -s tests`처럼 경로만 바꾼다.
+
 ### 기존 데모의 환경과 모델 재사용
 
 ```powershell

@@ -35,13 +35,16 @@ class FakeSd(types.ModuleType):
 
     def __init__(self, inputs=1):
         super().__init__("sounddevice")
-        self.inputs, self.played = inputs, []
+        self.inputs, self.played, self.level = inputs, [], 0.01
         self.InputStream = FakeStream
 
     def query_devices(self, device=None, kind=None):
         if kind == "input":
             return {"default_samplerate": float(RATE)}
         return [{"max_input_channels": self.inputs}, {"max_input_channels": 0}]
+
+    def rec(self, frames, samplerate, channels, device, blocking):
+        return np.full((frames, channels), self.level, np.float32)
 
     def play(self, data, rate):
         self.played.append((data.shape, rate))
@@ -162,7 +165,7 @@ def write_wav(path, seconds=0.5, rate=22050):
         w.writeframes(np.zeros(int(seconds * rate), "<i2").tobytes())
 
 
-def test_say_falls_back_to_windows_voice_and_waits(vl, monkeypatch):
+def test_say_falls_back_to_system_voice_and_waits(vl, monkeypatch):
     engines = []
 
     def fake_synth(text, path, engine):
@@ -176,7 +179,7 @@ def test_say_falls_back_to_windows_voice_and_waits(vl, monkeypatch):
     v = vl.LocalVoice(log=lambda m: None)
     v.melo = BrokenMelo()
     v.say("안녕하세요.")
-    assert engines == ["Windows 한국어"] and sys.modules["sounddevice"].played == [((11025, 1), 22050)]
+    assert engines == [vl.SYSTEM_VOICE] and sys.modules["sounddevice"].played == [((11025, 1), 22050)]
 
 
 def test_check(vl, monkeypatch):
@@ -186,6 +189,8 @@ def test_check(vl, monkeypatch):
     v = vl.LocalVoice(stt_device="cpu", log=logs.append)
     assert v.check() is None and v.rate == RATE and v.decode is not None
     assert any("Whisper small · CPU" in m for m in logs)
+    sys.modules["sounddevice"].level = 0.0  # macOS에서 마이크 권한이 없을 때처럼 0만 들어온다
+    assert "마이크에서 소리가 들어오지 않습니다" in v.check()
     sys.modules["sounddevice"].inputs = 0
     assert v.check() == "마이크를 찾을 수 없습니다."
 

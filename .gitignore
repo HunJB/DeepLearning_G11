@@ -9,3 +9,6 @@ sessions/
 *.mov
 *.avi
 *.mkv
+
+# macOS 폴더 정보 파일
+.DS_Store

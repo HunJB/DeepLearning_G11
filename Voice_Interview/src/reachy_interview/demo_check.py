@@ -11,7 +11,8 @@ from faster_whisper.audio import decode_audio
 from .interview_demo import FIRST_QUESTION
 from .llm import LocalLlm
 from .rag import Search
-from .tts import synthesize
+from .settings import WHISPER_DEVICE
+from .tts import SYSTEM_VOICE, synthesize
 from .live_stt import load_backend, WHISPER
 
 
@@ -23,15 +24,15 @@ ANSWER = "저는 면접 로봇 프로젝트에서 한국어 음성 인식을 맡
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--tts", choices=("Windows 한국어", "MeloTTS"), default="Windows 한국어")
+    parser.add_argument("--tts", choices=(SYSTEM_VOICE, "MeloTTS"), default=SYSTEM_VOICE)
     parser.add_argument("--output", type=Path)
     options = parser.parse_args()
     llm = LocalLlm()
     try:
         with TemporaryDirectory(prefix="reachy_demo_check_") as temp:
             raw = Path(temp) / "answer.wav"
-            synthesize(ANSWER, raw, "Windows 한국어")
-            decode, processor = load_backend(WHISPER, "small", "cuda")
+            synthesize(ANSWER, raw, SYSTEM_VOICE)
+            decode, processor = load_backend(WHISPER, "small", WHISPER_DEVICE)
             start = perf_counter()
             transcript = decode(decode_audio(str(raw), sampling_rate=16000))
             asr_ms = round((perf_counter() - start) * 1000)

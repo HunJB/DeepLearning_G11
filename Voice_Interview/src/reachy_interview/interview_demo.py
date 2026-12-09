@@ -14,9 +14,9 @@ from .live_stt import App, WHISPER
 from .llm import LocalLlm
 from .melo_worker import MeloWorker
 from .rag import Search
-from .settings import ASSET_ROOT
+from .settings import ASSET_ROOT, TTS_PYTHON, WHISPER_DEVICE
 from .sim_motion import SimMotion
-from .tts import MELO_ENTRYPOINT, spoken_text, synthesize
+from .tts import MELO_ENTRYPOINT, SYSTEM_VOICE, spoken_text, synthesize
 
 
 FIRST_QUESTION = "이번 프로젝트에서 맡은 역할을 설명해 주세요."
@@ -58,7 +58,7 @@ def play_question(path, cancelled, on_start):
 
 class Demo(App):
     def __init__(self, root, cpu):
-        super().__init__(root, WHISPER, "small", "cuda")
+        super().__init__(root, WHISPER, "small", WHISPER_DEVICE)
         self.llm = LocalLlm(cpu)
         self.melo = MeloWorker(ASSET_ROOT, MELO_ENTRYPOINT)
         self.motion = SimMotion()
@@ -91,9 +91,9 @@ class Demo(App):
                   font=("맑은 고딕", 12, "bold")).pack(anchor="w")
         buttons = ttk.Frame(panel)
         buttons.pack(fill="x", pady=(8, 0))
-        has_melo = (ASSET_ROOT / ".venv-tts/Scripts/python.exe").is_file()
-        self.engine = tk.StringVar(value="MeloTTS" if has_melo else "Windows 한국어")
-        ttk.Combobox(buttons, textvariable=self.engine, values=("Windows 한국어", "MeloTTS"),
+        has_melo = TTS_PYTHON.is_file()
+        self.engine = tk.StringVar(value="MeloTTS" if has_melo else SYSTEM_VOICE)
+        ttk.Combobox(buttons, textvariable=self.engine, values=(SYSTEM_VOICE, "MeloTTS"),
                      state="readonly", width=16).pack(side="left")
         self.ask_button = ttk.Button(buttons, text="질문 생성 및 재생", command=lambda: self.run_turn(True))
         self.ask_button.pack(side="left", padx=8)
@@ -102,7 +102,7 @@ class Demo(App):
         ttk.Button(buttons, text="참고 문단", command=self.show_passages).pack(side="left", padx=8)
         self.session_button = ttk.Button(buttons, text="5턴 면접 시작", command=self.start_interview)
         self.session_button.pack(side="right")
-        self.info = tk.StringVar(value="MeloTTS 준비 중…" if has_melo else "Windows 한국어 음성 사용")
+        self.info = tk.StringVar(value="MeloTTS 준비 중…" if has_melo else f"{SYSTEM_VOICE} 음성 사용")
         ttk.Label(panel, textvariable=self.info, wraplength=790).pack(anchor="w", pady=(5, 0))
         if has_melo:
             Thread(target=self.warm_melo, daemon=True).start()
@@ -257,7 +257,7 @@ class Demo(App):
                         return
                     if engine != "MeloTTS":
                         raise
-                    actual_engine = "Windows 한국어"
+                    actual_engine = SYSTEM_VOICE
                     synthesize(question, wav, actual_engine)
                 if turn.is_set():
                     return

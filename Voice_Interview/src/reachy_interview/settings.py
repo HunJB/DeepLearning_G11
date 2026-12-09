@@ -3,6 +3,8 @@ from functools import lru_cache
 import json
 import os
 from pathlib import Path
+import subprocess
+import sys
 
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[2]
@@ -10,6 +12,14 @@ ASSET_ROOT = Path(os.environ.get("REACHY_VOICE_HOME", PACKAGE_ROOT)).resolve()
 MODEL_ROOT = ASSET_ROOT / "models"
 RUNTIME_ROOT = ASSET_ROOT / "runtime"
 SCRIPT_ROOT = PACKAGE_ROOT / "scripts"
+
+# Built for Windows; these keep the same code working on macOS.
+MAC = sys.platform == "darwin"
+VENV_PYTHON = Path("Scripts/python.exe") if os.name == "nt" else Path("bin/python")
+TTS_PYTHON = ASSET_ROOT / ".venv-tts" / VENV_PYTHON
+NO_WINDOW = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
+LLAMA_SERVER = "llama-server.exe" if os.name == "nt" else "llama-server"
+WHISPER_DEVICE = "cpu" if MAC else "cuda"  # CTranslate2 has no GPU backend on macOS
 
 
 @dataclass(frozen=True)
