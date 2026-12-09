@@ -3,9 +3,9 @@
 음성 담당이 만든 Voice_Interview의 부품을 Voice 인터페이스(voice.py)에 맞춰 감싼다. Voice_Interview 코드는 고치지 않는다.
   - 받아쓰기 : live_stt.load_backend(Whisper small) + live_stt.transcribe. 녹음하면서 25초 단위로 받아쓰고, 끝나면 남은 부분만
                (음성 모듈 live_stt.listen과 같은 방식. 화면용 중간 받아쓰기는 하지 않는다: CPU를 이미지 분석과 나눠 쓰므로)
-  - TTS      : MeloTTS 워커(melo_worker.MeloWorker), 실패하거나 없으면 Windows 한국어 음성(tts.synthesize)
+  - TTS      : MeloTTS 워커 또는 운영체제의 한국어 음성(tts.synthesize)
   - VAD 맞장구: 녹음 소리의 크기(RMS)로 말 멈춤·긴 침묵을 알린다(평가에 쓰지 않는 끄덕임용이라 단순하게)
-음성 모듈과 같은 환경(Windows, Voice_Interview/README.md의 .venv)에서 돌린다.
+음성 모듈과 같은 환경(Voice_Interview의 .venv)에서 돌린다.
 """
 import io
 import sys
@@ -27,8 +27,8 @@ if str(VOICE_SRC) not in sys.path:
 import sounddevice as sd  # noqa: E402
 from reachy_interview.live_stt import WHISPER, load_backend, transcribe  # noqa: E402
 from reachy_interview.melo_worker import MeloWorker  # noqa: E402
-from reachy_interview.settings import ASSET_ROOT  # noqa: E402
-from reachy_interview.tts import MELO_ENTRYPOINT, spoken_text, synthesize  # noqa: E402
+from reachy_interview.settings import ASSET_ROOT, MACOS  # noqa: E402
+from reachy_interview.tts import MELO_ENTRYPOINT, SYSTEM_TTS, spoken_text, synthesize  # noqa: E402
 
 WHISPER_MODEL = "small"   # 음성 모듈 데모와 같은 모델
 BLOCK_S = 0.05            # 마이크 콜백 한 번의 길이
@@ -82,7 +82,7 @@ class LocalVoice:
         self.stt_device = stt_device
         self.log = log
         self.decode = None                # check()에서 Whisper를 불러온다(첫 답변이 느려지지 않게)
-        self.has_melo = (ASSET_ROOT / ".venv-tts/Scripts/python.exe").is_file()
+        self.has_melo = not MACOS and (ASSET_ROOT / ".venv-tts/Scripts/python.exe").is_file()
         self.melo = MeloWorker(ASSET_ROOT, MELO_ENTRYPOINT) if self.has_melo else None
         self.stream = None
         self.paused = False
@@ -107,15 +107,15 @@ class LocalVoice:
     # --- TTS ---
 
     def _synthesize(self, text, path):
-        """WAV 파일을 만든다. MeloTTS가 실패하면 Windows 한국어 음성으로(음성 모듈 데모와 같다). 쓴 엔진 이름."""
+        """WAV를 만들고 사용한 엔진 이름을 반환한다."""
         if self.melo is not None:
             try:
                 self.melo.synthesize(spoken_text(text), path)
                 return "MeloTTS"
             except Exception as exc:
-                self.log(f"[음성] MeloTTS 실패, Windows 음성 사용: {exc}")
-        synthesize(text, path, "Windows 한국어")
-        return "Windows 한국어"
+                self.log(f"[음성] MeloTTS 실패, {SYSTEM_TTS} 음성 사용: {exc}")
+        synthesize(text, path, SYSTEM_TTS)
+        return SYSTEM_TTS
 
     def say(self, text):
         print(f"[로봇] {text}", flush=True)

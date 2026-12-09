@@ -11,6 +11,8 @@ Whisper small로 면접 답변을 전사하고, 자소서·공고에서 관련 �
 
 ## 실행
 
+Apple Silicon Mac의 통합 설치와 실행은 [루트 README의 macOS 안내](../README.md#macos-설치와-통합-시연)를 따른다.
+
 이 폴더에서 PowerShell로 실행한다. Windows, Python 3.11, NVIDIA GPU를 기준으로 검증했다. CUDA PyTorch 설치 방법은 [PyTorch 설치 안내](https://pytorch.org/get-started/locally/)에서 드라이버에 맞게 선택한다.
 
 ```powershell

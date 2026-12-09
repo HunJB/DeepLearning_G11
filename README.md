@@ -44,6 +44,28 @@ MuJoCo SDK는 한글 경로에서 시뮬레이션 모델을 열 수 없어서 �
 
 ---
 
+## macOS 설치와 통합 시연
+
+Apple Silicon Mac의 기본 터미널에서 실행한다. Python 3.11 arm64가 필요하다. Homebrew를 이미 쓰고 있다면 `brew install python@3.11`로 설치할 수 있다. 손쉬운 사용의 읽기 기능 설정에서 한국어 음성을 다운로드하고, 터미널에서 `say -v '?'` 출력에 `ko_KR` 음성이 표시되는지 확인한다. [Homebrew Python 안내](https://docs.brew.sh/Language-Runtimes-and-Packages) · [Apple 음성 설정 안내](https://support.apple.com/en-euro/guide/mac-help/mchlp2290/27/mac/27)
+
+저장소 최상위에서 다음 순서로 실행한다.
+
+```bash
+bash demo.sh install
+bash demo.sh verify
+bash demo.sh demo
+```
+
+- **install**은 전용 가상환경, Whisper·E5·Qwen 가중치, arm64 llama.cpp, 비전 의존성, MuJoCo SDK를 준비한다.
+- **verify**는 테스트와 샘플 음성 처리, 얼굴·자세 모델 로딩, MuJoCo 동작을 확인한다. 마지막에 `Automated checks passed`가 나오면 통과다.
+- **demo**는 샘플 자소서·공고로 면접을 실행한다. Whisper는 CPU, 로컬 Qwen은 기본 Metal, TTS는 macOS 한국어 음성(`say`)을 사용한다. 마이크와 카메라 접근을 요청하면 허용한다. Enter로 답변을 제출하고 `q` + Enter로 종료한다.
+
+Qwen을 CPU로 확인할 때는 `verify --cpu`, `demo --cpu`를 사용한다. 웹캠 없이 시작하려면 `demo --no-vision`, 카메라 번호를 지정하려면 `demo --camera 1`을 쓴다. MuJoCo를 생략하려면 세 명령에 `--no-simulation`을 붙인다. 음성을 바꾸려면 `export REACHY_MAC_VOICE="음성 이름"`을 같은 터미널에서 지정한다. 시뮬레이터는 `mjpython`으로 실행하며 오류 로그는 `Voice_Interview/runtime/simulator-macos.log`에 남는다. [Reachy Mini 시뮬레이션 안내](https://huggingface.co/docs/reachy_mini/en/SDK/quickstart)
+
+실기 테스트는 위 체크리스트대로 진행한다. 현재 고정된 비전·PyTorch 배포 파일을 기준으로 이 패키지의 대상은 Apple Silicon이며, Intel Mac은 통합 설치 대상에서 제외한다.
+
+---
+
 # 팀원 테스트 안내
 
 통합 실행(`main.py`)을 **단계별로 부품을 하나씩 더해 가며** 시험한다. 앞 단계가 통과해야 다음 단계로 간다.

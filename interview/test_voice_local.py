@@ -163,7 +163,7 @@ def write_wav(path, seconds=0.5, rate=22050):
         w.writeframes(np.zeros(int(seconds * rate), "<i2").tobytes())
 
 
-def test_say_falls_back_to_windows_voice_and_waits(vl, monkeypatch):
+def test_say_falls_back_to_system_voice_and_waits(vl, monkeypatch):
     engines = []
 
     def fake_synth(text, path, engine):
@@ -177,7 +177,7 @@ def test_say_falls_back_to_windows_voice_and_waits(vl, monkeypatch):
     v = vl.LocalVoice(log=lambda m: None)
     v.melo = BrokenMelo()
     v.say("안녕하세요.")
-    assert engines == ["Windows 한국어"] and sys.modules["sounddevice"].played == [((11025, 1), 22050)]
+    assert engines == [vl.SYSTEM_TTS] and sys.modules["sounddevice"].played == [((11025, 1), 22050)]
 
 
 def test_check(vl, monkeypatch):

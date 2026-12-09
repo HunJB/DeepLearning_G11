@@ -3,6 +3,8 @@ from functools import lru_cache
 import json
 import os
 from pathlib import Path
+import subprocess
+import sys
 
 
 PACKAGE_ROOT = Path(__file__).resolve().parents[2]
@@ -10,6 +12,9 @@ ASSET_ROOT = Path(os.environ.get("REACHY_VOICE_HOME", PACKAGE_ROOT)).resolve()
 MODEL_ROOT = ASSET_ROOT / "models"
 RUNTIME_ROOT = ASSET_ROOT / "runtime"
 SCRIPT_ROOT = PACKAGE_ROOT / "scripts"
+WINDOWS = sys.platform == "win32"
+MACOS = sys.platform == "darwin"
+PROCESS_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 
 
 @dataclass(frozen=True)
