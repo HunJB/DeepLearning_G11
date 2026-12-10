@@ -2,3 +2,13 @@ __pycache__/
 *.pyc
 .venv/
 venv/
+sessions/
+
+# 녹화 시험 영상(개인정보, 레포에 올리지 않는다)
+*.mp4
+*.mov
+*.avi
+*.mkv
+
+# macOS 폴더 정보 파일
+.DS_Store

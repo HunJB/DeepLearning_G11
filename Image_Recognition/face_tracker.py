@@ -4,7 +4,7 @@ MediaPipe Face Landmarker로 얼굴 특징점 478개와 얼굴 변환 행렬을 
 그 행렬에서 숙임(pitch)·좌우 돌림(yaw)·기울임(roll) 각도를 구한다.
 여러 명이 보이면 가장 큰 얼굴을 사용자로 고른다.
 
-카메라 입력(1단계)이 아직 없어서, 이 파일을 직접 실행하면 노트북 웹캠으로 확인한다.
+이 파일을 직접 실행하면 노트북 웹캠(시연 입력, camera.py)으로 확인한다.
 영상·사진은 저장하지 않는다(F10).
 
 모델 파일: models/face_landmarker.task
@@ -18,6 +18,8 @@ import cv2
 import mediapipe as mp
 import numpy as np
 from mediapipe.tasks.python import BaseOptions, vision
+
+from camera import open_camera
 
 MODEL_PATH = Path(__file__).parent / "models" / "face_landmarker.task"
 LEFT_IRIS, RIGHT_IRIS = 468, 473  # 홍채 중심
@@ -34,6 +36,11 @@ class FaceResult:
     iod_px: float          # 눈동자 사이 거리(픽셀)
 
 
+def to_image(frame_bgr):
+    """OpenCV(BGR) 프레임 → MediaPipe 입력. 얼굴·자세 분석에 같은 프레임을 넣을 때 한 번만 만든다."""
+    return mp.Image(image_format=mp.ImageFormat.SRGB, data=cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB))
+
+
 def head_angles(m):
     """Face Landmarker의 4x4 변환 행렬 → (숙임, 돌림, 기울임) 도 단위."""
     r = np.asarray(m)[:3, :3]
@@ -44,20 +51,20 @@ def head_angles(m):
 
 class FaceTracker:
     def __init__(self, model_path=MODEL_PATH, max_faces=3):
+        # Let Python open Unicode paths before passing the model to MediaPipe.
         options = vision.FaceLandmarkerOptions(
-            base_options=BaseOptions(model_asset_path=str(model_path)),
+            base_options=BaseOptions(model_asset_buffer=Path(model_path).read_bytes()),
             running_mode=vision.RunningMode.VIDEO,
             num_faces=max_faces,  # 여러 명 중 가장 큰 얼굴을 고르려고 1보다 크게 둔다
             output_facial_transformation_matrixes=True,
         )
         self._landmarker = vision.FaceLandmarker.create_from_options(options)
 
-    def detect(self, frame_bgr, t_ms):
-        """frame_bgr: OpenCV(BGR) 프레임, t_ms: 계속 커지는 시각(ms). 얼굴이 없으면 None."""
+    def detect(self, frame_bgr, t_ms, image=None):
+        """frame_bgr: OpenCV(BGR) 프레임, t_ms: 계속 커지는 시각(ms). 얼굴이 없으면 None.
+        image: 이 프레임의 to_image() 결과(자세 분석과 나눠 쓸 때). 없으면 여기서 만든다."""
         h, w = frame_bgr.shape[:2]
-        rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
-        result = self._landmarker.detect_for_video(
-            mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb), int(t_ms))
+        result = self._landmarker.detect_for_video(image if image is not None else to_image(frame_bgr), int(t_ms))
         if not result.face_landmarks:
             return None
 
@@ -78,9 +85,7 @@ class FaceTracker:
 
 
 def main():
-    cap = cv2.VideoCapture(0)  # 임시 입력: 노트북 웹캠. 1단계(로봇 카메라)가 되면 바꾼다
-    if not cap.isOpened():
-        raise SystemExit("웹캠을 열 수 없습니다.")
+    cap, _ = open_camera()  # 시연 입력: 노트북 웹캠(camera.py)
     tracker = FaceTracker()
     t0 = prev = time.monotonic()
     try:
