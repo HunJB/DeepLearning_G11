@@ -292,7 +292,7 @@ def test_macos_afplay_failure_uses_existing_playback(vl, monkeypatch):
 
 
 def test_check(vl, monkeypatch):
-    monkeypatch.setattr(vl, "load_backend", lambda name, model, device: (lambda s: "", device.upper()))
+    monkeypatch.setattr(vl, "load_whisper_model", lambda model, device: ("모델", device.upper()))
     monkeypatch.setattr(vl, "synthesize", lambda text, path, engine: write_wav(path))
     logs = []
     v = vl.LocalVoice(stt_device="cpu", log=logs.append)
@@ -302,6 +302,24 @@ def test_check(vl, monkeypatch):
     assert "마이크에서 소리가 들어오지 않습니다" in v.check()
     sys.modules["sounddevice"].inputs = 0
     assert v.check() == "마이크를 찾을 수 없습니다."
+
+
+def test_whisper_gets_a_filler_hint(vl, monkeypatch):
+    """Whisper가 군말을 지우지 않도록 군말 섞인 힌트를 준다. 음성 모듈 설정에 힌트가 있으면 그것을 쓴다."""
+    from interview.llm import count_fillers
+    from reachy_interview.settings import WhisperSettings
+
+    calls = []
+    monkeypatch.setattr(vl, "load_whisper_model", lambda model, device: ("모델", "CPU"))
+    monkeypatch.setattr(vl, "transcribe_whisper", lambda model, samples, options: calls.append(options) or "음 네")
+    monkeypatch.setattr(vl, "synthesize", lambda text, path, engine: write_wav(path))
+    v = vl.LocalVoice(stt_device="cpu", log=lambda m: None)
+    assert v.check() is None and v.decode(np.zeros(RATE, np.float32)) == "음 네"
+    assert calls[-1].hotwords == vl.FILLER_HINT and len(count_fillers(vl.FILLER_HINT)) >= 3
+    monkeypatch.setattr(vl, "load_settings", lambda: (WhisperSettings(hotwords="팀 힌트"), None))
+    v.check()
+    v.decode(np.zeros(RATE, np.float32))
+    assert calls[-1].hotwords == "팀 힌트"
 
 
 def test_registered_as_local_voice(vl):

@@ -6,7 +6,7 @@ import types
 import pytest
 
 from interview.llm import DEFAULT_QUESTIONS, SafeLLM, create_llm
-from interview.llm_local import FREE_SCHEMA, REACT_SCHEMA, QwenLLM
+from interview.llm_local import REACT_SCHEMA, QwenLLM
 from interview.voice import Recording
 
 QUESTIONS = ["경험을 말해 주세요.", "지원 동기는요?", "협업은요?"]
@@ -41,8 +41,6 @@ class FakeLocalLlm:
         self.calls.append(("complete", messages, schema))
         if schema is REACT_SCHEMA:
             return self.react
-        if schema is FREE_SCHEMA:
-            return {"answer": "천천히 말해 보세요.", "end": False}
         return {"answer": "공고에는 나와 있지 않아 확인이 어렵습니다."}
 
     def request(self, suffix, body=None, timeout=3):
@@ -70,9 +68,9 @@ def make(**kw):
     return QwenLLM(llm=llm, search=search, log=lambda m: None), llm, search
 
 
-def context(history=(), feedback=None):
+def context(history=()):
     return {"persona": "interviewer", "resume": "자소서", "job": "공고", "questions": QUESTIONS,
-            "history": list(history), "feedback": feedback}
+            "history": list(history)}
 
 
 def test_check_starts_server_and_close_stops_it():
@@ -175,17 +173,10 @@ def test_feedback_without_content_still_gives_measured_items():
     assert SafeLLM(q, log=lambda m: None).feedback(rep) is None       # 할 말이 없으면 통합 흐름이 대체 멘트를 한다
 
 
-def test_candidate_and_free_answers():
+def test_candidate_answer():
     q, llm, search = make()
     assert q.answer_candidate(Recording(5.0, transcript="연봉은요?"), context()).startswith("공고에는")
     assert search.queries[-1] == ("자소서\n공고", "연봉은요?")
-    fb = {"items": [{"text": "좋았어요.", "tone": "praise"}], "report": ""}
-    hist = [{"question": "Q1", "transcript": "답", "kind": "main"}]
-    assert q.free_answer(Recording(5.0, transcript="어떻게 고치죠?"), context(hist, fb)) == \
-        {"answer": "천천히 말해 보세요.", "end": False}
-    data = llm.calls[-1][1][1]["content"]
-    assert "좋았어요." in data and "Q1" in data
-    assert q.free_answer(Recording(1.0, transcript=""), context()) == {"answer": "네, 알겠습니다.", "end": True}
 
 
 def test_non_json_reply_is_logged_and_retried_warmer():
@@ -208,10 +199,9 @@ def test_last_question_fallback_fits_a_closing_remark():
     assert question.startswith("좋은 질문 감사합니다")
 
 
-def test_prompts_cover_closing_remarks_and_when_to_end():
-    from interview.llm_local import CANDIDATE_SYSTEM, FREE_SYSTEM
+def test_prompt_covers_closing_remarks():
+    from interview.llm_local import CANDIDATE_SYSTEM
     assert "포부" in CANDIDATE_SYSTEM
-    assert "end를 false" in FREE_SYSTEM
 
 
 def test_qwen_cannot_see_images():

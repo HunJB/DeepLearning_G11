@@ -144,8 +144,6 @@ FULL_RUN = [
     "네 맞습니다",                                               # 꼬리질문 → 의아(짧음)
     "잘 모르겠습니다 넘어갈게요",                                 # 3번 질문 → 넘어가기(꼬리질문 없음)
     "연봉은 얼마인가요",                                         # 마지막 질문
-    "군말을 어떻게 줄이나요",                                    # 자유 질의 1
-    "없습니다",                                                  # 자유 질의 2 → 끝
 ]
 
 
@@ -159,12 +157,13 @@ def test_full_interview(tmp_path):
     assert "네, 다음 질문으로 넘어가겠습니다." in said
     i_end = said.index("수고하셨습니다. 면접은 여기까지입니다.")
     assert said.index("마지막으로 궁금한 점 있으세요?") < i_end < said.index("이제 코치로서 오늘 면접을 돌아볼게요.")
+    assert not any("궁금한 점이 있으면" in t for t in said)          # 피드백 뒤에는 질문을 받지 않고 끝인사로 넘어간다
 
     assert [(a["index"], a["kind"]) for a in iv.answers] == [
         (1, "main"), (2, "follow_up"), (3, "main"), (4, "follow_up"), (5, "main")]
     assert [a["emotion"] for a in iv.answers][:2] == ["공감", "흥미"] and iv.answers[3]["emotion"] == "의아"
     assert iv.answers[4]["intent"] == "skip"
-    # 시선·자세: 평가할 답변만 측정하고, 다시 말해 달라는 구간은 뺐다. 마지막 질문·자유 질의는 측정하지 않는다
+    # 시선·자세: 평가할 답변만 측정하고, 다시 말해 달라는 구간은 뺐다. 마지막 질문은 측정하지 않는다
     assert [c for c in vision.calls if c[0] != "calibrate"] == [
         ("begin", 1), ("begin", 2), ("begin", 3), ("forget", 3), ("begin", 3), ("begin", 4), ("begin", 5)]
     assert [a["index"] for a in vision.summary()["answers"]] == [1, 2, 3, 4, 5]
@@ -184,7 +183,7 @@ def test_full_interview(tmp_path):
 
 
 def test_no_vision_skips_camera_steps(tmp_path):
-    keys = FakeKeys(["답변입니다 충분히 길게"] * 6 + ["없습니다", "없습니다"])
+    keys = FakeKeys(["답변입니다 충분히 길게"] * 6 + ["없습니다"])
     voice = FakeVoice(keys)
     iv = Interview(SafeLLM(MockLLM()), voice, NullVision(), FakeMotion(), keys, "자소서", out_dir=tmp_path,
                    log=lambda m: None)
@@ -210,12 +209,9 @@ class BrokenLLM(MockLLM):
     def feedback(self, report):
         raise ValueError("JSON 깨짐")
 
-    def free_answer(self, recording, context):
-        raise TimeoutError("timeout")
-
 
 def test_llm_failures_use_fallbacks(tmp_path):
-    iv, voice, vision, motion, logs = make(["답1 입니다", "답2 입니다", "답3 입니다", "질문 있어요", "자유 질문"],
+    iv, voice, vision, motion, logs = make(["답1 입니다", "답2 입니다", "답3 입니다", "질문 있어요"],
                                           llm=BrokenLLM(), tmp_path=tmp_path)
     iv.run()
     assert iv.questions == DEFAULT_QUESTIONS
@@ -226,25 +222,6 @@ def test_llm_failures_use_fallbacks(tmp_path):
     assert voice.said[-1].startswith("오늘 정말 수고")              # 끝까지 진행했다
     assert iv.report_path.exists()
     assert any("질문 생성 실패" in m for m in logs)
-
-
-def test_free_questions_follow_what_the_user_said(tmp_path):
-    """LLM이 질문에 답하면서 end를 켜도(맥북 시험의 Qwen) 한 번 더 묻고, '없습니다'면 LLM과 상관없이 끝낸다."""
-    class EndsEarly(MockLLM):
-        def free_answer(self, recording, context):
-            return {"answer": "답했어요.", "end": True}
-
-    class NeverEnds(MockLLM):
-        def free_answer(self, recording, context):
-            return {"answer": "네.", "end": False}
-
-    last_question = FULL_RUN[:7]
-    iv, voice, *_ = make(last_question + ["보완할 점은 어떻게 고치나요", "없습니다"], llm=EndsEarly(), tmp_path=tmp_path)
-    iv.run()
-    assert "또 궁금한 점 있으세요?" in voice.said
-    iv, voice, *_ = make(last_question + ["궁금한 점은 없습니다"], llm=NeverEnds(), tmp_path=tmp_path)
-    iv.run()
-    assert "또 궁금한 점 있으세요?" not in voice.said and voice.said[-1].startswith("오늘 정말 수고")
 
 
 def test_question_detection():
@@ -610,3 +587,27 @@ def test_main_starts_and_quits(tmp_path):
     r = subprocess.run([sys.executable, "main.py", "--resume", str(short), "--no-vision"],
                        cwd=ROOT, input="", capture_output=True, text=True, timeout=60)
     assert r.returncode != 0 and "자소서가 너무 짧습니다" in r.stderr
+
+
+def test_foreign_characters_are_not_read_aloud(tmp_path):
+    """Qwen이 한국어 문장에 한자를 섞으면(맥북 시험의 "사례를 하나举해") 그 문장을 읽지 않고 대체 문장을 쓴다."""
+    from interview.llm import FALLBACK_FOLLOW_UP
+
+    class MixesHanzi(MockLLM):
+        def generate_questions(self, resume, job, n):
+            return ["첫 질문입니다?", "사례를 하나举해 주실 수 있나요?", "세 번째 질문입니다?"]
+
+        def analyze_answer(self, question, recording, context):
+            return {**super().analyze_answer(question, recording, context), "follow_up": "구체적인 사례를 하나举해 주세요?"}
+
+        def answer_candidate(self, recording, context):
+            return "업무는 서비스 개선입니다。私は"
+
+    logs = []
+    safe = SafeLLM(MixesHanzi(), log=logs.append)
+    assert safe.generate_questions("자소서", "공고", 3) == ["첫 질문입니다?", DEFAULT_QUESTIONS[1], "세 번째 질문입니다?"]
+    assert safe.analyze_answer("Q", Recording(5.0, transcript="프로젝트를 했습니다"), {})["follow_up"] == FALLBACK_FOLLOW_UP
+    assert safe.answer_candidate(Recording(5.0, transcript="어떤 일을 하나요"), {}).startswith("좋은 질문 감사합니다")
+    assert any("한국어가 아닌 글자" in m and "举" in m for m in logs)
+    normal = SafeLLM(MockLLM()).analyze_answer("Q", Recording(5.0, transcript="프로젝트를 했습니다"), {})
+    assert normal["follow_up"] == "그 경험에서 가장 크게 배운 점은 무엇인가요?"  # 한국어 꼬리질문은 그대로 둔다

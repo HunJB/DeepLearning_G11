@@ -135,7 +135,6 @@ motion.py         표현 "delight" → 키프레임(또는 녹화 동작) → Mo
 |---|---|---|
 | 칭찬 항목 | delight(약하게) | 지금 praise |
 | 아쉬움 항목 | concern(약하게) + 마지막에 encourage | 지금 concern. 끝을 격려로 맺는다 |
-| 자유 질의 듣기·답하기 | attention, think | 지금과 같다 |
 
 ### 4.5 예외
 
