@@ -5,8 +5,8 @@ import types
 
 import pytest
 
-from interview.llm import DEFAULT_QUESTIONS, SafeLLM, create_llm
-from interview.llm_local import REACT_SCHEMA, QwenLLM
+from interview.llm import SafeLLM, create_llm
+from interview.llm_local import QUESTION_SCHEMA, QUESTION_TOPICS, REACT_SCHEMA, QwenLLM
 from interview.voice import Recording
 
 QUESTIONS = ["경험을 말해 주세요.", "지원 동기는요?", "협업은요?"]
@@ -41,6 +41,8 @@ class FakeLocalLlm:
         self.calls.append(("complete", messages, schema))
         if schema is REACT_SCHEMA:
             return self.react
+        if schema is QUESTION_SCHEMA:
+            return {"question": QUESTIONS[len(question_requests(self)) - 1]}
         return {"answer": "공고에는 나와 있지 않아 확인이 어렵습니다."}
 
     def request(self, suffix, body=None, timeout=3):
@@ -80,18 +82,44 @@ def test_check_starts_server_and_close_stops_it():
     assert llm.closed
 
 
-def test_generate_questions_uses_search_and_avoids_repeats():
+def question_requests(llm):
+    """질문 생성 요청마다 Qwen에게 넘긴 자료(JSON)."""
+    return [json.loads(b["messages"][1]["content"]) for b in llm.bodies
+            if b["response_format"]["schema"] is QUESTION_SCHEMA]
+
+
+def test_generate_questions_tells_qwen_the_topic():
     q, llm, search = make()
-    assert q.generate_questions("자소서", "공고", 3) == ["질문1?", "질문2?", "질문3?"]
-    histories = [c[4] for c in llm.calls]
-    assert histories == [[], [("ai", "질문1?")], [("ai", "질문1?"), ("ai", "질문2?")]]
-    assert [d for d, _ in search.queries] == ["자소서\n공고"] * 3 and len({qq for _, qq in search.queries}) == 3
+    assert q.generate_questions("자소서", "공고", 3) == QUESTIONS
+    topics = [t for t, _ in QUESTION_TOPICS]
+    sent = question_requests(llm)
+    assert [d["topic"] for d in sent] == topics  # 주제가 검색뿐 아니라 프롬프트에도 들어간다
+    assert [d["asked"] for d in sent] == [[], QUESTIONS[:1], QUESTIONS[:2]]  # 이미 만든 질문을 넘긴다
+    assert search.queries == [("자소서\n공고", t) for t in topics]
 
 
-def test_duplicate_question_is_replaced():
-    q, llm, _ = make()
-    llm.question = lambda *args: "같은 질문?"
-    assert q.generate_questions("자소서", "공고", 3) == ["같은 질문?", DEFAULT_QUESTIONS[1], DEFAULT_QUESTIONS[2]]
+# 4차 시연에서 같은 주제로 겹친 질문들
+SEEN = "사용자 경험 설계 경험에서 가장 성공적인 사례는 무엇이었고, 그 과정에서 AI와의 상호작용을 어떻게 고려했나요?"
+TWIN = "경험 설계에서 AI를 활용한 사례 중, 가장 성공적인 프로젝트는 무엇이었고, 그 과정에서 어떤 문제를 해결했나요?"
+
+
+def test_similar_question_is_made_again_then_replaced():
+    q, llm, _ = make(replies=[json.dumps({"question": t}, ensure_ascii=False) for t in
+                              [SEEN, TWIN, "이 직무에 지원하게 된 계기는 무엇인가요?", SEEN, TWIN]])
+    logs = []
+    q.log = logs.append
+    assert q.generate_questions("자소서", "공고", 3) == [SEEN, "이 직무에 지원하게 된 계기는 무엇인가요?",
+                                                        QUESTION_TOPICS[2][1]]
+    sent = question_requests(llm)
+    assert len(sent) == 5 and "too_similar" not in sent[1] and sent[2]["too_similar"] == SEEN
+    assert sent[4]["too_similar"] == SEEN and len(logs) == 1
+
+
+def test_different_questions_are_kept():
+    q, llm, _ = make(replies=[json.dumps({"question": t}, ensure_ascii=False) for t in
+                              [SEEN, "팀 프로젝트에서 의견이 갈렸을 때 어떻게 결정하셨나요?", "", ""]])
+    assert q.generate_questions("자소서", "공고", 3) == [  # 빈 질문은 한 번 더 받고, 또 비면 그 주제의 기본 질문
+        SEEN, "팀 프로젝트에서 의견이 갈렸을 때 어떻게 결정하셨나요?", QUESTION_TOPICS[2][1]]
 
 
 def test_analyze_main_answer_makes_follow_up_from_recent_history():
@@ -235,7 +263,7 @@ def test_full_interview_with_qwen(tmp_path):
     iv = Interview(SafeLLM(q, log=lambda m: None), FakeVoice(keys), FakeVision(), FakeMotion(), keys,
                    resume="자소서", job="공고", out_dir=tmp_path, log=lambda m: None)
     iv.run()
-    assert iv.questions == ["질문1?", "질문2?", "질문3?"] and iv.report_path is not None
+    assert iv.questions == QUESTIONS and iv.report_path is not None
     assert [a["kind"] for a in iv.answers] == ["main", "follow_up"] * 3
     assert "잘한 점: 1번 답변의 ‘프로젝트’" in iv.report_path.read_text(encoding="utf-8")
     assert llm.closed
