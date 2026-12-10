@@ -1,13 +1,13 @@
 """음성 모듈 연결 (Voice_Interview/, --voice local)
 
 음성 담당이 만든 Voice_Interview의 부품을 Voice 인터페이스(voice.py)에 맞춰 감싼다. Voice_Interview 코드는 운영체제 분기(macOS 지원) 말고는 고치지 않는다.
-  - 받아쓰기 : live_stt.load_backend(Whisper small) + live_stt.transcribe. 녹음하면서 25초 단위로 받아쓰고, 끝나면 남은 부분만
-               (음성 모듈 live_stt.listen과 같은 방식. 화면용 중간 받아쓰기는 하지 않는다: CPU를 이미지 분석과 나눠 쓰므로)
-  - TTS      : MeloTTS 워커(melo_worker.MeloWorker), 실패하거나 없으면 운영체제 한국어 음성(tts.synthesize. Windows 음성 또는 macOS say)
+  - 받아쓰기 : Whisper small로 녹음 중에 구간별로 받아쓰고, 끝나면 남은 부분만 처리한다.
+  - TTS      : MeloTTS 워커 또는 운영체제의 한국어 음성(tts.synthesize)
   - VAD 맞장구: 녹음 소리의 크기(RMS)로 말 멈춤·긴 침묵을 알린다(평가에 쓰지 않는 끄덕임용이라 단순하게)
-음성 모듈과 같은 환경(Windows·macOS, Voice_Interview/README.md의 .venv)에서 돌린다.
+음성 모듈과 같은 환경(Voice_Interview의 .venv)에서 돌린다.
 """
 import io
+import subprocess
 import sys
 import tempfile
 import time
@@ -27,7 +27,7 @@ if str(VOICE_SRC) not in sys.path:
 import sounddevice as sd  # noqa: E402
 from reachy_interview.live_stt import WHISPER, load_backend, transcribe  # noqa: E402
 from reachy_interview.melo_worker import MeloWorker  # noqa: E402
-from reachy_interview.settings import ASSET_ROOT, TTS_PYTHON  # noqa: E402
+from reachy_interview.settings import ASSET_ROOT, MAC, TTS_PYTHON  # noqa: E402
 from reachy_interview.tts import MELO_ENTRYPOINT, SYSTEM_VOICE, spoken_text, synthesize  # noqa: E402
 
 WHISPER_MODEL = "small"   # 음성 모듈 데모와 같은 모델
@@ -36,6 +36,9 @@ MIN_SPEECH_RMS = 0.01     # 이보다 작은 소리는 말로 보지 않는다(�
 PAUSE_S = 0.7             # 말하다 이만큼 조용하면 짧은 멈춤 → on_pause(맞장구 끄덕임). 초깃값
 LONG_SILENCE_S = 5.0      # 이만큼 말이 없으면 긴 침묵 → on_long_silence(안테나). 초깃값
 STT_CHUNK_S = 25         # 녹음 중 이 길이가 찰 때마다 받아쓴다(음성 모듈과 같다)
+STT_CPU_CHUNK_S = 15     # CPU에서는 녹음 중에 더 일찍 받아쓰기를 시작한다
+STT_BOUNDARY_LOOKBACK_S = 3.0
+STT_BOUNDARY_PAUSE_S = 0.3
 STT_WAIT_S = 60.0         # 답변이 끝난 뒤 남은 받아쓰기를 기다리는 최대 시간
 MIC_TEST_S = 0.3          # 장치 점검 때 이만큼 녹음해 소리가 들어오는지 본다
 
@@ -76,11 +79,29 @@ def wav_bytes(samples, rate):
     return buf.getvalue()
 
 
+def cpu_chunk_end(samples, rate):
+    """Prefer the middle of a quiet interval in the last three seconds of a CPU chunk."""
+    frame_size = max(1, int(rate * BLOCK_S))
+    pause_frames = round(STT_BOUNDARY_PAUSE_S / BLOCK_S)
+    frames = min(samples.size // frame_size, round(STT_BOUNDARY_LOOKBACK_S / BLOCK_S))
+    if frames < pause_frames:
+        return samples.size
+    onset = samples.size - frames * frame_size
+    tail = samples[onset:].reshape(frames, frame_size)
+    quiet = np.mean(tail ** 2, axis=1) < MIN_SPEECH_RMS ** 2
+    quiet_frames = np.convolve(quiet.astype(int), np.ones(pause_frames, dtype=int), mode="valid")
+    gaps = np.flatnonzero(quiet_frames == pause_frames)
+    if not gaps.size:
+        return samples.size
+    return max(frame_size, onset + (int(gaps[-1]) + pause_frames // 2) * frame_size)
+
+
 class LocalVoice:
     def __init__(self, mic=None, whisper_model=WHISPER_MODEL, stt_device="auto", log=print):
         self.mic = mic                    # 입력 장치 번호. None이면 기본 마이크
         self.whisper_model = whisper_model
         self.stt_device = stt_device
+        self.cpu_stt = stt_device == "cpu"
         self.log = log
         self.decode = None                # check()에서 Whisper를 불러온다(첫 답변이 느려지지 않게)
         self.has_melo = TTS_PYTHON.is_file()
@@ -103,6 +124,7 @@ class LocalVoice:
         if device == "auto":
             import ctranslate2
             device = "cuda" if ctranslate2.get_cuda_device_count() else "cpu"
+        self.cpu_stt = device == "cpu"
         self.decode, processor = load_backend(WHISPER, self.whisper_model, device)
         self.log(f"[음성] Whisper {self.whisper_model} · {processor} 준비")
         with tempfile.TemporaryDirectory(prefix="interview_tts_") as temp:
@@ -113,7 +135,7 @@ class LocalVoice:
     # --- TTS ---
 
     def _synthesize(self, text, path):
-        """WAV 파일을 만든다. MeloTTS가 실패하면 운영체제 한국어 음성으로(음성 모듈 데모와 같다). 쓴 엔진 이름."""
+        """WAV를 만들고 사용한 엔진 이름을 반환한다."""
         if self.melo is not None:
             try:
                 self.melo.synthesize(spoken_text(text), path)
@@ -128,6 +150,13 @@ class LocalVoice:
         with tempfile.TemporaryDirectory(prefix="interview_tts_") as temp:
             path = Path(temp) / "say.wav"
             self._synthesize(text, path)
+            if MAC:
+                try:
+                    subprocess.run(["/usr/bin/afplay", str(path)], check=True)
+                except (OSError, subprocess.CalledProcessError) as exc:
+                    self.log(f"[음성] afplay 실패, 기본 재생 사용: {exc}")
+                else:
+                    return
             with wave.open(str(path), "rb") as w:
                 rate, width, ch = w.getframerate(), w.getsampwidth(), w.getnchannels()
                 data = np.frombuffer(w.readframes(w.getnframes()), dtype={1: np.uint8, 2: "<i2", 4: "<i4"}[width])
@@ -137,11 +166,16 @@ class LocalVoice:
     # --- 녹음 ---
 
     def start_recording(self, on_pause=None, on_long_silence=None):
+        if self.stream is not None:
+            raise RuntimeError("이미 녹음 중입니다.")
         rate = self.rate
+        decode, cpu_stt = self.decode, self.cpu_stt
+        chunk = rate * (STT_CPU_CHUNK_S if cpu_stt else STT_CHUNK_S)
         # 이 녹음의 버퍼는 스레드가 지역 변수로 붙잡는다. self의 것을 읽으면, 받아쓰기가 늦어 남은 스레드가
         # 다음 녹음의 소리를 가져가고 글을 덮어쓴다
-        chunks, pending, stopped, result = [], SimpleQueue(), Event(), {"text": ""}
+        chunks, pending, stopped, result = [], SimpleQueue(), Event(), {"text": "", "processed": 0}
         self.chunks, self.stopped, self.result, self.paused = chunks, stopped, result, False
+        self.stt_pending = pending
         blocks = SimpleQueue()
         vad = Vad(on_pause, on_long_silence)
 
@@ -162,27 +196,31 @@ class LocalVoice:
                 vad.update(float(np.sqrt(np.mean(b ** 2))) if b.size else 0.0, b.size / rate)
 
         def run_stt():
-            held, n, parts, chunk = [], 0, [], rate * STT_CHUNK_S  # 블록은 모아 두었다가 한 덩이가 찰 때만 잇는다
+            held, n, parts = [], 0, []
+
+            def decode_chunk(samples):
+                # Skip digital silence. The configured Whisper VAD handles weak speech and noise.
+                if np.any(samples):
+                    parts.append(transcribe(decode, samples, rate) or "")
+                    result["text"] = " ".join(" ".join(parts).split())
+                result["processed"] += samples.size
+
             try:
                 while True:
-                    try:
-                        b = pending.get(timeout=0.15)
-                    except Empty:
-                        if stopped.is_set():
-                            break  # 녹음이 끝났고 남은 소리도 다 받았다
-                        continue
+                    b = pending.get()
+                    if b is None:
+                        break
                     held.append(b)
                     n += b.size
                     if n >= chunk:
                         buf = np.concatenate(held)
                         while buf.size >= chunk:
-                            parts.append(transcribe(self.decode, buf[:chunk], rate))
-                            buf = buf[chunk:]
-                            result["text"] = " ".join(" ".join(parts).split())
+                            end = cpu_chunk_end(buf[:chunk], rate) if cpu_stt else chunk
+                            decode_chunk(buf[:end])
+                            buf = buf[end:]
                         held, n = [buf], buf.size
                 if n >= rate // 4:
-                    parts.append(transcribe(self.decode, np.concatenate(held), rate))
-                result["text"] = " ".join(" ".join(parts).split())
+                    decode_chunk(np.concatenate(held))
             except Exception as exc:
                 self.log(f"[음성] 받아쓰기 실패: {type(exc).__name__}: {exc}")
                 result["text"] = None
@@ -205,23 +243,31 @@ class LocalVoice:
     def stop_recording(self):
         if self.stream is None:
             return Recording(duration_s=0.0)
-        self.stream.close()
-        self.stream = None
-        self.stopped.set()
         t0 = time.monotonic()
+        duration_samples, remaining = self.finish_capture()
         self.stt.join(STT_WAIT_S)
         if self.stt.is_alive():
-            self.log(f"[음성] 받아쓰기가 {STT_WAIT_S:.0f}초 안에 끝나지 않아 지금까지의 글을 씁니다.")
+            message = f"받아쓰기가 {STT_WAIT_S:.0f}초 안에 끝나지 않아 지금까지의 글을 씁니다."
         else:
-            self.log(f"[음성] 받아쓰기 마무리 {time.monotonic() - t0:.1f}초")
+            message = f"받아쓰기 마무리 {time.monotonic() - t0:.1f}초"
+        self.log(f"[음성] {message} (녹음 {duration_samples / self.rate:.1f}초 · 종료 시 미처리 {remaining:.1f}초)")
         samples = np.concatenate(self.chunks) if self.chunks else np.empty(0, np.float32)
         return Recording(duration_s=samples.size / self.rate, audio=wav_bytes(samples, self.rate),
                          transcript=self.result["text"])
 
-    def close(self):
-        if self.stream is not None:
+    def finish_capture(self):
+        try:
             self.stream.close()
+            duration_samples = sum(block.size for block in self.chunks)
+            remaining = max(0, duration_samples - self.result["processed"]) / self.rate
+            return duration_samples, remaining
+        finally:
             self.stream = None
             self.stopped.set()
+            self.stt_pending.put(None)
+
+    def close(self):
+        if self.stream is not None:
+            self.finish_capture()
         if self.melo is not None:
             self.melo.close()

@@ -1,4 +1,5 @@
 from pathlib import Path
+import os
 import re
 import subprocess
 from tempfile import TemporaryDirectory
@@ -8,6 +9,24 @@ from .settings import MAC, NO_WINDOW, SCRIPT_ROOT, TTS_PYTHON
 
 MELO_ENTRYPOINT = Path(__file__).with_name("melo_speak.py")
 SYSTEM_VOICE = "macOS 한국어" if MAC else "Windows 한국어"
+
+
+def mac_voice():
+    if voice := os.environ.get("REACHY_MAC_VOICE"):
+        return voice
+    listing = run_speech(["say", "-v", "?"])
+    names = [name.strip() for name in re.findall(r"^(.+?)[ \t]+ko[_-]KR(?:[ \t]|$)", listing, re.MULTILINE | re.IGNORECASE)]
+    if not names:
+        raise RuntimeError("No Korean macOS voice installed. 시스템 설정의 손쉬운 사용에서 한국어 음성을 다운로드해 주세요.")
+    return next((name for name in names if name.startswith("Yuna")), names[0])
+
+
+def run_speech(command):
+    result = subprocess.run(command, capture_output=True, text=True, encoding="utf-8",
+                            errors="replace", timeout=75, **NO_WINDOW)
+    if result.returncode:
+        raise RuntimeError((result.stderr or result.stdout).strip()[-650:])
+    return result.stdout
 
 
 def spoken_text(question):
@@ -34,28 +53,16 @@ def spoken_text(question):
     return re.sub(r"(?<![\d,.])(\d{1,8}(?:\.\d+)?)\s*%", percent, question)
 
 
-def mac_voice():
-    """A Korean voice of macOS `say`, Yuna if installed (same role as speak.ps1 on Windows)."""
-    listed = subprocess.run(["say", "-v", "?"], capture_output=True, text=True, timeout=10).stdout
-    names = [name.strip() for name in re.findall(r"^(.+?)\s+ko_KR\b", listed, re.M)]
-    if not names:
-        raise RuntimeError("No Korean macOS voice installed. Add Yuna in System Settings > "
-                           "Accessibility > Spoken Content > System Voice > Manage Voices.")
-    return next((name for name in names if name.startswith("Yuna")), names[0])
-
-
 def synthesize(text, path, engine):
     with TemporaryDirectory(prefix="reachy_tts_") as temp:
         content = Path(temp) / "text.txt"
         content.write_text(spoken_text(text), encoding="utf-8")
         if engine == "MeloTTS":
-            command = [str(TTS_PYTHON), str(MELO_ENTRYPOINT), str(content), str(path)]
+            command = [str(TTS_PYTHON), str(MELO_ENTRYPOINT)]
         elif MAC:
-            command = ["say", "-v", mac_voice(), "--file-format=WAVE", "--data-format=LEI16@22050",
-                       "-o", str(path), "-f", str(content)]
+            run_speech(["say", "-v", mac_voice(), "--file-format=WAVE", "--data-format=LEI16@22050",
+                        "-o", str(path), "-f", str(content)])
+            return
         else:
-            command = ["powershell.exe", "-NoProfile", "-File", str(SCRIPT_ROOT / "speak.ps1"), str(content), str(path)]
-        result = subprocess.run(command, capture_output=True, text=True, errors="replace", timeout=75,
-                                **NO_WINDOW)
-        if result.returncode:
-            raise RuntimeError((result.stderr or result.stdout).strip()[-650:])
+            command = ["powershell.exe", "-NoProfile", "-File", str(SCRIPT_ROOT / "speak.ps1")]
+        run_speech([*command, str(content), str(path)])

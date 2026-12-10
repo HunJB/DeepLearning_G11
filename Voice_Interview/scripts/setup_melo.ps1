@@ -6,9 +6,9 @@ $python = Join-Path $ttsEnv 'Scripts/python.exe'
 if (!(Test-Path -LiteralPath $python)) {
     py -3.11 -m venv $ttsEnv
     if ($LASTEXITCODE) { throw 'Could not create the MeloTTS environment.' }
-    & $python -m pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
-    if ($LASTEXITCODE) { throw 'CPU PyTorch installation failed.' }
 }
+& $python -m pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
+if ($LASTEXITCODE) { throw 'CPU PyTorch installation failed.' }
 & $python -m pip install 'git+https://github.com/myshell-ai/MeloTTS.git@209145371cff8fc3bd60d7be902ea69cbdb7965a'
 if ($LASTEXITCODE) { throw 'MeloTTS installation failed.' }
 $mecab = Join-Path $env:LOCALAPPDATA 'ReachyVoice/mecab-ko'

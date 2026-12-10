@@ -11,8 +11,9 @@ from faster_whisper.audio import decode_audio
 from .interview_demo import FIRST_QUESTION
 from .llm import LocalLlm
 from .rag import Search
-from .settings import WHISPER_DEVICE
-from .tts import SYSTEM_VOICE, synthesize
+from .melo_worker import MeloWorker
+from .settings import ASSET_ROOT, WHISPER_DEVICE
+from .tts import MELO_ENTRYPOINT, SYSTEM_VOICE, spoken_text, synthesize
 from .live_stt import load_backend, WHISPER
 
 
@@ -26,13 +27,22 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--tts", choices=(SYSTEM_VOICE, "MeloTTS"), default=SYSTEM_VOICE)
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--cpu", action="store_true")
     options = parser.parse_args()
-    llm = LocalLlm()
+    llm = LocalLlm(cpu=options.cpu)
+    melo = MeloWorker(ASSET_ROOT, MELO_ENTRYPOINT) if options.tts == "MeloTTS" else None
+
+    def make_audio(text, path):
+        if melo:
+            melo.synthesize(spoken_text(text), path)
+        else:
+            synthesize(text, path, options.tts)
+
     try:
         with TemporaryDirectory(prefix="reachy_demo_check_") as temp:
             raw = Path(temp) / "answer.wav"
-            synthesize(ANSWER, raw, SYSTEM_VOICE)
-            decode, processor = load_backend(WHISPER, "small", WHISPER_DEVICE)
+            make_audio(ANSWER, raw)
+            decode, processor = load_backend(WHISPER, "small", "cpu" if options.cpu else WHISPER_DEVICE)
             start = perf_counter()
             transcript = decode(decode_audio(str(raw), sampling_rate=16000))
             asr_ms = round((perf_counter() - start) * 1000)
@@ -47,7 +57,7 @@ def main():
             assert question.endswith("?") or question.endswith("주세요."), question
             wav = options.output.resolve() if options.output else Path(temp) / "question.wav"
             start = perf_counter()
-            synthesize(question, wav, options.tts)
+            make_audio(question, wav)
             tts_ms = round((perf_counter() - start) * 1000)
             with wave.open(str(wav), "rb") as sound:
                 assert sound.getnframes() > 0
@@ -55,6 +65,8 @@ def main():
                                   question=question, asr_ms=asr_ms, llm_ms=llm_ms,
                                   tts_ms=tts_ms, tts=options.tts), ensure_ascii=False, indent=2))
     finally:
+        if melo:
+            melo.close()
         llm.close()
 
 

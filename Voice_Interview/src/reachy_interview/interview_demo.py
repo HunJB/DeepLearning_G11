@@ -4,8 +4,6 @@ import subprocess
 from tempfile import TemporaryDirectory
 from threading import Event, Lock, Thread
 import time
-import tkinter as tk
-from tkinter import ttk
 
 import sounddevice as sd
 from scipy.io import wavfile
@@ -58,6 +56,9 @@ def play_question(path, cancelled, on_start):
 
 class Demo(App):
     def __init__(self, root, cpu):
+        import tkinter as tk
+        from tkinter import ttk
+
         super().__init__(root, WHISPER, "small", WHISPER_DEVICE)
         self.llm = LocalLlm(cpu)
         self.melo = MeloWorker(ASSET_ROOT, MELO_ENTRYPOINT)
@@ -410,6 +411,8 @@ class Demo(App):
 
 
 if __name__ == "__main__":
+    import tkinter as tk
+
     parser = argparse.ArgumentParser()
     parser.add_argument("--llm-cpu", action="store_true", help="Run the local LLM on CPU")
     args = parser.parse_args()

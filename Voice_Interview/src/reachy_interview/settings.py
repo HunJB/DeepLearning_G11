@@ -15,10 +15,11 @@ SCRIPT_ROOT = PACKAGE_ROOT / "scripts"
 
 # Built for Windows; these keep the same code working on macOS.
 MAC = sys.platform == "darwin"
-VENV_PYTHON = Path("Scripts/python.exe") if os.name == "nt" else Path("bin/python")
+WINDOWS = sys.platform == "win32"
+VENV_PYTHON = Path("Scripts/python.exe") if WINDOWS else Path("bin/python")
 TTS_PYTHON = ASSET_ROOT / ".venv-tts" / VENV_PYTHON
-NO_WINDOW = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
-LLAMA_SERVER = "llama-server.exe" if os.name == "nt" else "llama-server"
+NO_WINDOW = {"creationflags": subprocess.CREATE_NO_WINDOW} if WINDOWS else {}
+LLAMA_SERVER = "llama-server.exe" if WINDOWS else "llama-server"
 WHISPER_DEVICE = "cpu" if MAC else "cuda"  # CTranslate2 has no GPU backend on macOS
 
 

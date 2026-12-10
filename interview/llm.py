@@ -63,14 +63,29 @@ class LLM(Protocol):
         """피드백 후 자유 질의. {"answer": 로봇이 말할 문장, "end": 사용자가 더 묻지 않겠다고 했으면 True}"""
 
     # 선택: close()가 있으면 면접이 끝날 때 부른다(로컬 LLM 서버 끄기 등)
+    # 선택: sees_images = False면 사진을 볼 수 없는 모델이라 통합 흐름이 복장 점검을 말없이 건너뛴다
 
 
 FILLER_RE = re.compile(r"(?<![가-힣])(음+|어+|그+|약간)(?![가-힣])")  # 낱말로 따로 쓴 군말
+# 질문으로 끝나는 말(받아쓰기에 물음표가 없을 수 있어 어미로도 본다). '하니까' 같은 이유의 '니까'는 빼려고 높임 어미만 본다
+QUESTION_RE = re.compile(r"\?|궁금|(?:나요|까요|가요|[습입됩합십]니까)(?![가-힣])")
+NO_MORE_RE = re.compile(r"없습니다|없어요|없음|없네요|괜찮습니다|괜찮아요|됐습니다|됐어요|그만")  # 더 묻지 않겠다는 말
 
 
 def count_fillers(text):
     """받아쓰기에서 군말(음·어·그·약간) 목록. LLM에 맡기지 않고 세는 기본 규칙."""
     return FILLER_RE.findall(text or "")
+
+
+def says_no_more(text):
+    """더 궁금한 점이 없다는 말(또는 아무 말도 없음)."""
+    t = (text or "").strip()
+    return not t or bool(NO_MORE_RE.search(t))
+
+
+def is_question(text):
+    """질문인가. '궁금한 점은 없습니다'처럼 더 묻지 않겠다는 말은 질문이 아니다."""
+    return bool(QUESTION_RE.search(text or "")) and not says_no_more(text)
 
 
 def _call(fn, *args):
@@ -91,6 +106,7 @@ class SafeLLM:
     def __init__(self, llm, log=print):
         self.llm = llm
         self.log = log
+        self.sees_images = getattr(llm, "sees_images", True)
 
     def _fail(self, what, exc):
         self.log(f"[LLM] {what} 실패, 대체값 사용: {type(exc).__name__}: {exc}")
@@ -162,7 +178,9 @@ class SafeLLM:
             return text
         except Exception as exc:
             self._fail("마지막 질문 답변", exc)
-            return "좋은 질문 감사합니다. 지금은 정확히 답변드리기 어려워서, 채용 담당자께 확인해 보시면 좋겠습니다."
+            if is_question(recording.transcript):
+                return "좋은 질문 감사합니다. 지금은 정확히 답변드리기 어려워서, 채용 담당자께 확인해 보시면 좋겠습니다."
+            return "말씀 감사합니다. 좋은 결과 있으시길 바랍니다."  # 포부·인사처럼 질문이 아닌 마지막 한마디
 
     def feedback(self, report):
         """None이면 피드백 생성에 실패했다(통합 흐름이 측정값만 안내한다)."""
@@ -183,7 +201,10 @@ class SafeLLM:
             r = _call(self.llm.free_answer, recording, context)
             if not isinstance(r, dict) or not _text(r.get("answer")):
                 raise ValueError("answer가 없음")
-            return {"answer": _text(r["answer"]), "end": bool(r.get("end", False))}
+            # 끝낼지는 사용자 말로도 확인한다. LLM이 질문에 답하면서 end를 켜면 다음 질문을 못 받는다
+            t = recording.transcript
+            end = says_no_more(t) or (bool(r.get("end", False)) and not is_question(t))
+            return {"answer": _text(r["answer"]), "end": end}
         except Exception as exc:
             self._fail("자유 질의", exc)
             return {"answer": "죄송합니다, 지금은 답변을 만들지 못했어요.", "end": True}

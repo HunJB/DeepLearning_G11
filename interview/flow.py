@@ -169,6 +169,9 @@ class Interview:
     def check_outfit(self):
         if not getattr(self.vision, "enabled", True):
             return
+        if not getattr(self.llm, "sees_images", True):  # 사진을 못 보는 모델: 매번 '확인하지 못했다'고 말하지 않게 건너뛴다
+            self.log("[진행] 사진을 볼 수 없는 LLM이라 복장 점검을 건너뜁니다.")
+            return
         self.say("면접 전에 복장을 한번 볼게요.")
         jpeg = self.vision.snapshot()
         self.outfit_result = self.llm.check_outfit(jpeg) if jpeg else None

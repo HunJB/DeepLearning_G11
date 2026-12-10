@@ -51,8 +51,9 @@ def head_angles(m):
 
 class FaceTracker:
     def __init__(self, model_path=MODEL_PATH, max_faces=3):
+        # Let Python open Unicode paths before passing the model to MediaPipe.
         options = vision.FaceLandmarkerOptions(
-            base_options=BaseOptions(model_asset_path=str(model_path)),
+            base_options=BaseOptions(model_asset_buffer=Path(model_path).read_bytes()),
             running_mode=vision.RunningMode.VIDEO,
             num_faces=max_faces,  # 여러 명 중 가장 큰 얼굴을 고르려고 1보다 크게 둔다
             output_facial_transformation_matrixes=True,

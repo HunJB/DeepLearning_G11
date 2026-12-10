@@ -22,7 +22,6 @@ Yuna                ko_KR    # 안녕하세요. 제 이름은 유나입니다.
 def mac(monkeypatch):
     """settings를 macOS로 다시 불러온다. 끝나면 원래 운영체제로 되돌린다."""
     monkeypatch.setattr(sys, "platform", "darwin")
-    monkeypatch.setattr("os.name", "posix")
     yield importlib.reload(settings)
     monkeypatch.undo()
     importlib.reload(settings)

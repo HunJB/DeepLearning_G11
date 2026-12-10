@@ -8,17 +8,13 @@ import sys
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
 from time import monotonic
-import tkinter as tk
-from tkinter import ttk
-from tkinter.scrolledtext import ScrolledText
-
 import numpy as np
 import sounddevice as sd
 from faster_whisper import WhisperModel
 from faster_whisper.vad import VadOptions, get_speech_timestamps
 from scipy.signal import resample_poly
 
-from .settings import MODEL_ROOT, load_settings
+from .settings import MAC, MODEL_ROOT, load_settings
 
 
 WHISPER = "Whisper"
@@ -89,8 +85,8 @@ def load_whisper_model(whisper_model, device):
             paths = os.environ["PATH"].split(os.pathsep)
             if libraries not in paths:
                 os.environ["PATH"] = libraries + os.pathsep + os.environ["PATH"]
-    model = WhisperModel(whisper_model, device="cuda" if use_gpu else "cpu",
-                         compute_type="float16" if use_gpu else "int8")
+    compute_type = "auto" if MAC else ("float16" if use_gpu else "int8")
+    model = WhisperModel(whisper_model, device="cuda" if use_gpu else "cpu", compute_type=compute_type)
 
     return model, "GPU" if use_gpu else "CPU"
 
@@ -145,6 +141,10 @@ def listen(model, pending, stopped, rate, emit):
 
 class App:
     def __init__(self, root, model_name, whisper_model, device):
+        import tkinter as tk
+        from tkinter import ttk
+        from tkinter.scrolledtext import ScrolledText
+
         self.root = root
         self.model = None
         self.stream = None
@@ -303,6 +303,8 @@ def main():
         print(f"{name} | {processor}")
         print(decode(decode_audio(args.file, sampling_rate=16000)))
         return
+    import tkinter as tk
+
     root = tk.Tk()
     App(root, name, args.model, args.device)
     root.mainloop()

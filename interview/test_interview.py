@@ -228,6 +228,44 @@ def test_llm_failures_use_fallbacks(tmp_path):
     assert any("질문 생성 실패" in m for m in logs)
 
 
+def test_free_questions_follow_what_the_user_said(tmp_path):
+    """LLM이 질문에 답하면서 end를 켜도(맥북 시험의 Qwen) 한 번 더 묻고, '없습니다'면 LLM과 상관없이 끝낸다."""
+    class EndsEarly(MockLLM):
+        def free_answer(self, recording, context):
+            return {"answer": "답했어요.", "end": True}
+
+    class NeverEnds(MockLLM):
+        def free_answer(self, recording, context):
+            return {"answer": "네.", "end": False}
+
+    last_question = FULL_RUN[:7]
+    iv, voice, *_ = make(last_question + ["보완할 점은 어떻게 고치나요", "없습니다"], llm=EndsEarly(), tmp_path=tmp_path)
+    iv.run()
+    assert "또 궁금한 점 있으세요?" in voice.said
+    iv, voice, *_ = make(last_question + ["궁금한 점은 없습니다"], llm=NeverEnds(), tmp_path=tmp_path)
+    iv.run()
+    assert "또 궁금한 점 있으세요?" not in voice.said and voice.said[-1].startswith("오늘 정말 수고")
+
+
+def test_question_detection():
+    from interview.llm import is_question, says_no_more
+    for text in ("연봉은 얼마인가요", "입사하면 무슨 일을 하나요", "어떻게 고치면 될까요", "그 부분이 궁금합니다",
+                 "몇 명입니까", "고치려면 뭘 해야 하죠?"):
+        assert is_question(text), text
+    for text in ("뽑아주신다면 열심히 하겠습니다", "좋아하니까 지원했습니다", "궁금한 점은 없습니다", ""):
+        assert not is_question(text), text
+    assert says_no_more("딱히 없어요") and says_no_more("") and not says_no_more("하나 더 있어요")
+
+
+def test_outfit_check_is_skipped_quietly_when_llm_cannot_see(tmp_path):
+    class Blind(MockLLM):
+        sees_images = False
+
+    iv, voice, vision, motion, logs = make(["q"], llm=Blind(), tmp_path=tmp_path)
+    iv.check_outfit()
+    assert voice.said == [] and any("복장 점검을 건너뜁니다" in m for m in logs)
+
+
 def test_safe_llm_retries_once_and_validates():
     calls = []
 

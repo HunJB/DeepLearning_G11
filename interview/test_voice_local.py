@@ -6,6 +6,7 @@ import threading
 import time
 import types
 import wave
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -54,7 +55,7 @@ class FakeSd(types.ModuleType):
 
 
 @pytest.fixture
-def vl(monkeypatch):
+def vl(monkeypatch, tmp_path):
     """가짜 sounddevice·faster_whisper·tkinter·scipy로 voice_local을 불러온다."""
     sd = FakeSd()
     stubs = {"sounddevice": sd, "tkinter": types.ModuleType("tkinter"), "tkinter.ttk": types.ModuleType("ttk"),
@@ -71,6 +72,9 @@ def vl(monkeypatch):
         sys.modules.pop(name, None)
     FakeSd.streams = []
     mod = importlib.import_module("interview.voice_local")
+    monkeypatch.setattr(mod, "ASSET_ROOT", tmp_path)
+    monkeypatch.setattr(mod, "TTS_PYTHON", tmp_path / "python")
+    monkeypatch.setattr(mod, "MAC", False)
     yield mod
     for name in ("interview.voice_local", "reachy_interview.live_stt"):
         sys.modules.pop(name, None)
@@ -132,11 +136,81 @@ def test_stt_failure_gives_no_transcript(vl):
     assert rec.transcript is None and any("받아쓰기 실패" in m for m in logs)
 
 
+def test_cpu_transcribes_before_enter_and_splits_at_a_pause(vl):
+    samples_per_chunk = RATE * vl.STT_CPU_CHUNK_S
+    voice = vl.LocalVoice(stt_device="cpu", log=lambda _: None)
+    received = []
+
+    def decode(samples):
+        received.append(samples.copy())
+        return str(samples.size)
+
+    voice.rate, voice.decode = RATE, decode
+    voice.start_recording()
+    stream = FakeSd.streams[-1]
+    stream.feed(0.1, 13.0)
+    stream.feed(0.0, 0.6)
+    stream.feed(0.1, 1.4)
+    assert wait_for(lambda: bool(received))
+    assert RATE * 13 < received[0].size < RATE * 13.6 < samples_per_chunk
+    stream.feed(0.2, 2)
+    recording = voice.stop_recording()
+    expected = np.concatenate((np.full(RATE * 13, 0.1), np.zeros(int(RATE * 0.6)),
+                               np.full(int(RATE * 1.4), 0.1), np.full(RATE * 2, 0.2)))
+    np.testing.assert_allclose(np.concatenate(received), expected)
+    assert recording.duration_s == 17
+
+
+def test_cpu_chunk_search_with_and_without_a_pause(vl):
+    size = RATE * vl.STT_CPU_CHUNK_S
+    assert vl.cpu_chunk_end(np.full(size, 0.1, dtype=np.float32), RATE) == size
+    assert vl.cpu_chunk_end(np.zeros(size, dtype=np.float32), RATE) == size - int(RATE * 0.15)
+
+
+def test_stt_skips_digital_silence_and_preserves_quiet_audio(vl):
+    chunks = []
+    logs = []
+    voice = vl.LocalVoice(stt_device="cpu", log=logs.append)
+
+    def decode(samples):
+        chunks.append(samples)
+        return "작은 목소리"
+
+    voice.rate, voice.decode = RATE, decode
+    voice.start_recording()
+    stream = FakeSd.streams[-1]
+    stream.feed(0.0, vl.STT_CPU_CHUNK_S)
+    stream.feed(0.001, 1.0)
+    recording = voice.stop_recording()
+    assert len(chunks) == 1 and np.any(chunks[0] == np.float32(0.001))
+    assert recording.transcript == "작은 목소리"
+    assert voice.result["processed"] == int(recording.duration_s * RATE)
+    assert "(녹음 16.0초 · 종료 시 미처리 " in logs[-1]
+
+
+def test_recording_shutdown_signals_stt_even_if_closing_stream_fails(vl, monkeypatch):
+    voice = vl.LocalVoice(log=lambda _: None)
+    voice.rate, voice.decode = RATE, lambda samples: ""
+    voice.start_recording()
+    with pytest.raises(RuntimeError, match="이미 녹음"):
+        voice.start_recording()
+
+    def fail_close():
+        raise OSError("device disconnected")
+
+    monkeypatch.setattr(voice.stream, "close", fail_close)
+    with pytest.raises(OSError, match="device disconnected"):
+        voice.stop_recording()
+    voice.stt.join(1)
+    assert not voice.stt.is_alive()
+
+
 def test_late_stt_thread_does_not_take_next_answer(vl, monkeypatch):
     """받아쓰기가 STT_WAIT_S를 넘겨 이전 스레드가 남아도, 다음 답변의 소리·글은 다음 답변 것이다."""
     monkeypatch.setattr(vl, "STT_CHUNK_S", 1)
     monkeypatch.setattr(vl, "STT_WAIT_S", 0.2)
-    v = vl.LocalVoice(log=lambda m: None)
+    logs = []
+    v = vl.LocalVoice(log=logs.append)
     gate, calls = threading.Event(), []
 
     def decode(samples):
@@ -148,12 +222,14 @@ def test_late_stt_thread_does_not_take_next_answer(vl, monkeypatch):
     v.start_recording()
     FakeSd.streams[-1].feed(0.1, 1.0)
     v.stop_recording()                           # 0.2초 기다리다 돌아온다. 이전 스레드는 아직 받아쓰는 중
+    assert "지금까지의 글을 씁니다. (녹음 1.0초 · 종료 시 미처리 1.0초)" in logs[-1]
     old = v.stt
     v.start_recording()
     gate.set()                                   # 이전 스레드가 깨어나 다음 녹음 중에 돈다
     FakeSd.streams[-1].feed(0.1, 3.0)
     rec = v.stop_recording()
     old.join(2)
+    assert not old.is_alive()
     assert rec.transcript == "16000 16000 16000" and rec.duration_s == pytest.approx(3.0)
 
 
@@ -182,6 +258,39 @@ def test_say_falls_back_to_system_voice_and_waits(vl, monkeypatch):
     assert engines == [vl.SYSTEM_VOICE] and sys.modules["sounddevice"].played == [((11025, 1), 22050)]
 
 
+def test_macos_plays_generated_wav_with_afplay(vl, monkeypatch):
+    played = []
+
+    def run(command, *, check):
+        assert command[0] == "/usr/bin/afplay" and check
+        path = Path(command[1])
+        with wave.open(str(path), "rb") as audio:
+            assert audio.getnframes() > 0
+        assert not FakeSd.streams
+        played.append(path)
+
+    monkeypatch.setattr(vl, "MAC", True)
+    monkeypatch.setattr(vl, "synthesize", lambda text, path, engine: write_wav(path))
+    monkeypatch.setattr(vl.subprocess, "run", run)
+    vl.LocalVoice().say("안녕하세요.")
+    assert len(played) == 1 and not played[0].exists()
+    assert not sys.modules["sounddevice"].played
+
+
+def test_macos_afplay_failure_uses_existing_playback(vl, monkeypatch):
+    logs = []
+
+    def fail_playback(command, *, check):
+        raise vl.subprocess.CalledProcessError(1, command)
+
+    monkeypatch.setattr(vl, "MAC", True)
+    monkeypatch.setattr(vl, "synthesize", lambda text, path, engine: write_wav(path))
+    monkeypatch.setattr(vl.subprocess, "run", fail_playback)
+    vl.LocalVoice(log=logs.append).say("안녕하세요.")
+    assert sys.modules["sounddevice"].played == [((11025, 1), 22050)]
+    assert any("afplay 실패" in log for log in logs)
+
+
 def test_check(vl, monkeypatch):
     monkeypatch.setattr(vl, "load_backend", lambda name, model, device: (lambda s: "", device.upper()))
     monkeypatch.setattr(vl, "synthesize", lambda text, path, engine: write_wav(path))
@@ -198,6 +307,7 @@ def test_check(vl, monkeypatch):
 def test_registered_as_local_voice(vl):
     from interview.voice import create_voice
     assert isinstance(create_voice("local", None), vl.LocalVoice)
+    assert create_voice("local", None, stt_device="cpu").stt_device == "cpu"
 
 
 def test_full_interview_with_local_voice(vl, tmp_path, monkeypatch):
