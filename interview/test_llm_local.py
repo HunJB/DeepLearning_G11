@@ -182,6 +182,21 @@ def test_feedback_combines_content_and_measured_items():
     assert "(근거) 보완할 점: 2번 답변의 ‘답변 2’" in r["report"]
 
 
+def test_feedback_quote_without_fillers_is_accepted():
+    """4차 시연: 받아쓰기에 군말이 있고 Qwen은 군말을 빼고 인용해 음성 모듈의 확인에서 피드백 전체가 버려졌다."""
+    from reachy_interview.llm import LocalLlm  # 발췌문 확인은 음성 모듈의 실제 코드로 한다
+
+    class Qwen(LocalLlm):
+        def complete(self, messages, schema, max_tokens):
+            finding = {"turn": 1, "quote": "저는 프로젝트에서 데이터를 정리하는 일을 맡았습니다", "comment": "역할이 분명해요."}
+            return {"strength": finding, "improvement": dict(finding, comment="결과를 더해 보세요.")}
+
+    rep = report(fillers=(4,))
+    rep["answers"][0]["transcript"] = "음, 저는 어, 그 프로젝트에서 음… 데이터를 어, 정리하는 일을 맡았습니다."
+    r = SafeLLM(QwenLLM(llm=Qwen(), search=FakeSearch(), log=print)).feedback(rep)
+    assert r["items"][0]["text"] == "잘한 점은 1번 답변이에요. 역할이 분명해요."
+
+
 def test_feedback_does_not_praise_and_criticize_the_same_quote():
     quote = "91%의 정확도를 달성했습니다"
     q, _, _ = make(feedback=[(2, quote, "지표가 구체적이에요."), (2, quote, "사용자 경험과 이어 보세요.")])

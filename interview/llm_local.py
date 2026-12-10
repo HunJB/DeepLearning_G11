@@ -4,7 +4,7 @@
 llm.LLM 인터페이스에 맞춰 감싼다. Voice_Interview 코드는 운영체제 분기(macOS 지원) 말고는 고치지 않는다.
   - 본 질문 생성       : 주제마다 Search.retrieve(근거 문단) + 주제를 적은 프롬프트(LocalLlm.complete)
   - 꼬리질문           : LocalLlm.question(음성 모듈 프롬프트) + Search.retrieve(근거 문단)
-  - 내용 피드백        : LocalLlm.feedback(답변 발췌를 근거로 잘한 점·보완할 점 하나씩)
+  - 내용 피드백        : LocalLlm.feedback(답변 발췌를 근거로 잘한 점·보완할 점 하나씩). 받아쓰기는 군말을 빼고 넘긴다
   - 감정·의도 분류, 마지막 질문 답변 : 음성 모듈에 없는 단계라 여기서 프롬프트를 두고 LocalLlm.complete로 부른다
   - 군말·시선·자세 피드백 : 숫자는 LLM에 맡기지 않고 측정값으로 문장을 만든다(기획안 P0 숫자 날조 방지)
   - 복장 점검 : 텍스트 모델이라 사진을 볼 수 없다. sees_images = False로 알려 통합 흐름이 말없이 건너뛰게 한다
@@ -16,7 +16,7 @@ import sys
 from difflib import SequenceMatcher
 from pathlib import Path
 
-from .llm import EMOTIONS, INTENTS, count_fillers
+from .llm import EMOTIONS, FILLER_RE, INTENTS, count_fillers
 
 VOICE_SRC = Path(__file__).resolve().parent.parent / "Voice_Interview" / "src"
 if str(VOICE_SRC) not in sys.path:
@@ -74,6 +74,12 @@ def _similar(a, b):
     """띄어쓰기·문장부호를 뺀 글자 유사도가 SIMILAR_RATIO 이상인가."""
     a, b = (re.sub(r"[\s\W]", "", t) for t in (a, b))
     return SequenceMatcher(None, a, b).ratio() >= SIMILAR_RATIO
+
+
+def _without_fillers(text):
+    """군말(과 바로 뒤 쉼표·말줄임표)을 뺀 받아쓰기. Qwen은 발췌할 때 군말을 빼고 옮기는데, 음성 모듈은 발췌문이
+    넘긴 답변에 글자 그대로 있어야 받아 준다. 그래서 처음부터 군말 없는 답변을 넘긴다(4차 시연: 내용 피드백 전체가 버려짐)."""
+    return " ".join(re.sub(FILLER_RE.pattern + r"[,.…]*", "", text or "").split())
 
 
 def _pct(x):
@@ -172,7 +178,7 @@ class QwenLLM:
         answers = report["answers"]
         items, quotes = [], []
         try:  # 내용: 음성 모듈 피드백(답변 발췌가 실제 답변에 있는지 확인한다). 실패해도 측정값 피드백은 한다
-            pairs = [(a["question"], a["transcript"] or "") for a in answers]
+            pairs = [(a["question"], _without_fillers(a["transcript"])) for a in answers]
             (n1, q1, c1), (n2, q2, c2) = self.llm.feedback(pairs)
             # 발췌문은 받아쓰기 원문이라 길고 오류가 섞일 수 있어 소리로 읽지 않고 리포트에만 남긴다
             same = n1 == n2 and (q1 in q2 or q2 in q1)  # 같은 구절을 칭찬하고 지적하면 어색하다
