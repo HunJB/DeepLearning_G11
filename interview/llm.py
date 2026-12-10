@@ -31,7 +31,7 @@ DEFAULT_QUESTIONS = [                        # 질문 생성 실패 시 대체(�
 class LLM(Protocol):
     """실제 LLM 어댑터가 구현할 메서드. context는 flow.Interview.context()가 만든다:
       {"persona": "interviewer" | "coach", "resume": str, "job": str, "questions": [str],
-       "history": [{"question", "transcript", "kind"}], "feedback": dict | None}
+       "history": [{"question", "transcript", "kind"}]}
     persona는 면접 종료 멘트 전까지 interviewer, 그 뒤로 coach다(기획안: 구간별 페르소나)."""
 
     def check(self) -> str | None:
@@ -59,13 +59,13 @@ class LLM(Protocol):
         """종합 피드백(코치). report는 flow.Interview.feedback_input()이 만든다(값이 None인 지표는 언급하지 않는다).
         돌려줄 값: {"items": [{"text": 로봇이 말할 문장, "tone": "praise" | "concern"}], "report": 텍스트 리포트}"""
 
-    def free_answer(self, recording: Recording, context: dict) -> dict:
-        """피드백 후 자유 질의. {"answer": 로봇이 말할 문장, "end": 사용자가 더 묻지 않겠다고 했으면 True}"""
-
     # 선택: close()가 있으면 면접이 끝날 때 부른다(로컬 LLM 서버 끄기 등)
     # 선택: sees_images = False면 사진을 볼 수 없는 모델이라 통합 흐름이 복장 점검을 말없이 건너뛴다
 
 
+# 한자·가나. 작은 모델(Qwen 4B)이 한국어 문장 중간에 섞는다(예: "사례를 하나举해"). 로봇이 그대로 읽지 않게 막는다
+FOREIGN_RE = re.compile(r"[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
+FALLBACK_FOLLOW_UP = "방금 말씀하신 내용을 예를 들어 조금 더 자세히 설명해 주시겠어요?"  # 어느 답에나 이어지는 꼬리질문
 FILLER_RE = re.compile(r"(?<![가-힣])(음+|어+|그+|약간)(?![가-힣])")  # 낱말로 따로 쓴 군말
 # 질문으로 끝나는 말(받아쓰기에 물음표가 없을 수 있어 어미로도 본다). '하니까' 같은 이유의 '니까'는 빼려고 높임 어미만 본다
 QUESTION_RE = re.compile(r"\?|궁금|(?:나요|까요|가요|[습입됩합십]니까)(?![가-힣])")
@@ -111,6 +111,13 @@ class SafeLLM:
     def _fail(self, what, exc):
         self.log(f"[LLM] {what} 실패, 대체값 사용: {type(exc).__name__}: {exc}")
 
+    def _korean(self, text, what):
+        """로봇이 읽을 문장에 한자·가나가 섞였으면 빈 문자열을 돌려준다(부른 곳이 대체 문장을 쓴다)."""
+        if FOREIGN_RE.search(text):
+            self.log(f"[LLM] {what}에 한국어가 아닌 글자가 섞여 대체 문장을 씁니다: {text}")
+            return ""
+        return text
+
     def check(self):
         try:
             return self.llm.check()
@@ -131,7 +138,8 @@ class SafeLLM:
             qs = [q for q in qs if q]
             if len(qs) < n:
                 raise ValueError(f"질문 {len(qs)}개만 받음")
-            return qs[:n]
+            return [self._korean(q, "질문") or DEFAULT_QUESTIONS[i % len(DEFAULT_QUESTIONS)]
+                    for i, q in enumerate(qs[:n])]
         except Exception as exc:
             self._fail("질문 생성", exc)
             return DEFAULT_QUESTIONS[:n]
@@ -148,6 +156,9 @@ class SafeLLM:
             return fallback
         fc = a.get("filler_count")
         fillers = a.get("fillers")
+        follow_up = _text(a.get("follow_up"))
+        if follow_up and not self._korean(follow_up, "꼬리질문"):
+            follow_up = FALLBACK_FOLLOW_UP
         return {
             "transcript": _text(a.get("transcript")) or recording.transcript or "",
             "filler_count": fc if isinstance(fc, int) and not isinstance(fc, bool) and fc >= 0 else None,
@@ -155,7 +166,7 @@ class SafeLLM:
             "tone_notes": _text(a.get("tone_notes")),
             "emotion": a.get("emotion") if a.get("emotion") in EMOTIONS else "중립",
             "intent": a.get("intent") if a.get("intent") in INTENTS else "answer",
-            "follow_up": _text(a.get("follow_up")),
+            "follow_up": follow_up,
             "failed": False,
         }
 
@@ -172,7 +183,7 @@ class SafeLLM:
 
     def answer_candidate(self, recording, context):
         try:
-            text = _text(_call(self.llm.answer_candidate, recording, context))
+            text = self._korean(_text(_call(self.llm.answer_candidate, recording, context)), "마지막 질문 답변")
             if not text:
                 raise ValueError("빈 답")
             return text
@@ -186,7 +197,8 @@ class SafeLLM:
         """None이면 피드백 생성에 실패했다(통합 흐름이 측정값만 안내한다)."""
         try:
             r = _call(self.llm.feedback, report)
-            items = [{"text": _text(i.get("text")), "tone": i.get("tone") if i.get("tone") in TONES else None}
+            items = [{"text": self._korean(_text(i.get("text")), "피드백"),
+                      "tone": i.get("tone") if i.get("tone") in TONES else None}
                      for i in r.get("items", []) if isinstance(i, dict)]
             items = [i for i in items if i["text"]]
             if not items:
@@ -195,19 +207,6 @@ class SafeLLM:
         except Exception as exc:
             self._fail("종합 피드백", exc)
             return None
-
-    def free_answer(self, recording, context):
-        try:
-            r = _call(self.llm.free_answer, recording, context)
-            if not isinstance(r, dict) or not _text(r.get("answer")):
-                raise ValueError("answer가 없음")
-            # 끝낼지는 사용자 말로도 확인한다. LLM이 질문에 답하면서 end를 켜면 다음 질문을 못 받는다
-            t = recording.transcript
-            end = says_no_more(t) or (bool(r.get("end", False)) and not is_question(t))
-            return {"answer": _text(r["answer"]), "end": end}
-        except Exception as exc:
-            self._fail("자유 질의", exc)
-            return {"answer": "죄송합니다, 지금은 답변을 만들지 못했어요.", "end": True}
 
 
 class MockLLM:
@@ -260,12 +259,6 @@ class MockLLM:
                           "tone": "praise" if v["front_ratio"] >= 0.7 else "concern"})
         items.append({"text": "(모의) 끝까지 성실하게 답변해 주셨어요.", "tone": "praise"})
         return {"items": items, "report": "(모의 리포트)\n" + "\n".join(i["text"] for i in items)}
-
-    def free_answer(self, recording, context):
-        t = recording.transcript or ""
-        if not t.strip() or re.search(r"없습니다|없어요|끝", t):
-            return {"answer": "네, 알겠습니다.", "end": True}
-        return {"answer": "(모의) 좋은 질문이에요. 다음 연습에서 그 부분을 더 신경 써 보세요.", "end": False}
 
 
 def _qwen_llm(cpu=False):

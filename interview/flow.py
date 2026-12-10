@@ -9,8 +9,7 @@
   6. 마지막 질문: "궁금한 점 있으세요?" → 답변
   7. 면접 종료 멘트(nod slow) → 페르소나를 코치로 바꾼다
   8. 종합 피드백(코치): 항목별 칭찬(praise) / 아쉬움(concern) + 텍스트 리포트 저장
-  9. 자유 질의 최대 2회
- 10. 세션 종료 인사(greet)
+  9. 세션 종료 인사(greet)
 
 이 파일은 네 연동부(llm.SafeLLM, voice.Voice, image.Vision, motion.MotionPlayer)와 keys.Keyboard만 부른다.
 LLM·음성 모듈을 바꿔도 이 파일은 그대로 둔다.
@@ -32,7 +31,6 @@ WRAP_UP_S = 30.0       # 안내 후 이 시간이 지나면 답변을 자동으�
 MIN_ANSWER_S = 3.0     # 이보다 짧거나 받아쓰기가 비면 "조금 더 말씀해 주시겠어요?" 1회(기획안 P1)
 NOD_GAP_S = 5.0        # 맞장구 끄덕임 최소 간격(기획안 모션 표)
 REACT_WAIT_S = 6.0     # 답변 반응 모션이 끝날 때까지 기다리는 최대 시간(반응을 보여 준 뒤 다음 질문)
-MAX_FREE_QUESTIONS = 2  # 피드백 후 자유 질의 최대 횟수
 MIN_VISION_FPS = 10.0  # 이미지 분석 속도가 이보다 낮으면 시선·자세 판정이 둔해진다(로그로 알린다)
 EMOTION_MOTIONS = {"공감": ("nod", "slow"), "흥미": ("praise", "normal"), "의아": ("think", "normal")}  # 중립은 없음
 TONE_MOTIONS = {"praise": "praise", "concern": "concern"}
@@ -103,7 +101,7 @@ class Interview:
     # --- 전체 실행 ---
 
     def run(self):
-        """1∼10단계를 차례로 진행한다. q로 끝내면 정리하고 돌아온다."""
+        """1∼9단계를 차례로 진행한다. q로 끝내면 정리하고 돌아온다."""
         try:
             self.prepare()
             self.calibrate()
@@ -112,7 +110,6 @@ class Interview:
             self.last_question()
             self.close_interview()
             self.give_feedback()
-            self.free_questions()
             self.goodbye()
         except Quit:
             self.log("[진행] 종료 키로 면접을 끝냈습니다.")
@@ -320,19 +317,7 @@ class Interview:
         self.report_path = folder / "report.txt"
         self.log(f"[진행] 리포트 저장: {self.report_path}")
 
-    # --- 9·10. 자유 질의, 종료 인사 ---
-
-    def free_questions(self):
-        for k in range(MAX_FREE_QUESTIONS):
-            self.motion.play("attention")
-            self.say("피드백에 대해 궁금한 점이 있으면 말씀해 주세요. 없으면 없다고 해 주세요." if k == 0
-                     else "또 궁금한 점 있으세요?")
-            rec, _ = self.listen()
-            self.motion.play("think")
-            r = self.llm.free_answer(rec, self.context())
-            self.say(r["answer"])
-            if r["end"]:
-                return
+    # --- 9. 종료 인사 ---
 
     def goodbye(self):
         self.motion.play("greet")
@@ -346,5 +331,4 @@ class Interview:
             "persona": self.persona, "resume": self.resume, "job": self.job, "questions": list(self.questions),
             "history": [{"question": a["question"], "transcript": a["transcript"], "kind": a["kind"]}
                         for a in self.answers],
-            "feedback": self.feedback_result,
         }

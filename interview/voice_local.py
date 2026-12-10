@@ -2,6 +2,7 @@
 
 음성 담당이 만든 Voice_Interview의 부품을 Voice 인터페이스(voice.py)에 맞춰 감싼다. Voice_Interview 코드는 운영체제 분기(macOS 지원) 말고는 고치지 않는다.
   - 받아쓰기 : Whisper small로 녹음 중에 구간별로 받아쓰고, 끝나면 남은 부분만 처리한다.
+               군말이 섞인 예시 문장을 힌트로 줘서 Whisper가 '음', '어'를 지우지 않게 한다(군말 피드백용).
   - TTS      : MeloTTS 워커 또는 운영체제의 한국어 음성(tts.synthesize)
   - VAD 맞장구: 녹음 소리의 크기(RMS)로 말 멈춤·긴 침묵을 알린다(평가에 쓰지 않는 끄덕임용이라 단순하게)
 음성 모듈과 같은 환경(Voice_Interview의 .venv)에서 돌린다.
@@ -12,6 +13,7 @@ import sys
 import tempfile
 import time
 import wave
+from dataclasses import replace
 from pathlib import Path
 from queue import Empty, SimpleQueue
 from threading import Event, Thread
@@ -25,12 +27,15 @@ if str(VOICE_SRC) not in sys.path:
     sys.path.append(str(VOICE_SRC))
 
 import sounddevice as sd  # noqa: E402
-from reachy_interview.live_stt import WHISPER, load_backend, transcribe  # noqa: E402
+from reachy_interview.live_stt import load_whisper_model, transcribe, transcribe_whisper  # noqa: E402
 from reachy_interview.melo_worker import MeloWorker  # noqa: E402
-from reachy_interview.settings import ASSET_ROOT, MAC, TTS_PYTHON  # noqa: E402
+from reachy_interview.settings import ASSET_ROOT, MAC, TTS_PYTHON, load_settings  # noqa: E402
 from reachy_interview.tts import MELO_ENTRYPOINT, SYSTEM_VOICE, spoken_text, synthesize  # noqa: E402
 
 WHISPER_MODEL = "small"   # 음성 모듈 데모와 같은 모델
+# Whisper는 '음', '어'를 지우고 매끈하게 받아쓰는 버릇이 있다. 군말이 섞인 문장을 앞 문맥으로 주면 군말도 받아쓴다.
+# 음성 모듈 설정(config의 hotwords)에 값이 있으면 그것을 쓴다
+FILLER_HINT = "음, 저는 어, 그 프로젝트에서 음… 데이터를 어, 정리하는 일을 맡았습니다."
 BLOCK_S = 0.05            # 마이크 콜백 한 번의 길이
 MIN_SPEECH_RMS = 0.01     # 이보다 작은 소리는 말로 보지 않는다(소음 바닥이 더 크면 그 3배)
 PAUSE_S = 0.7             # 말하다 이만큼 조용하면 짧은 멈춤 → on_pause(맞장구 끄덕임). 초깃값
@@ -125,7 +130,10 @@ class LocalVoice:
             import ctranslate2
             device = "cuda" if ctranslate2.get_cuda_device_count() else "cpu"
         self.cpu_stt = device == "cpu"
-        self.decode, processor = load_backend(WHISPER, self.whisper_model, device)
+        model, processor = load_whisper_model(self.whisper_model, device)
+        options = load_settings()[0]
+        options = replace(options, hotwords=options.hotwords or FILLER_HINT)
+        self.decode = lambda samples: transcribe_whisper(model, samples, options)
         self.log(f"[음성] Whisper {self.whisper_model} · {processor} 준비")
         with tempfile.TemporaryDirectory(prefix="interview_tts_") as temp:
             engine = self._synthesize("안녕하세요.", Path(temp) / "check.wav")  # TTS도 미리 불러 둔다
