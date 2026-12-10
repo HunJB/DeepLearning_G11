@@ -1,5 +1,6 @@
 """macOS 분기 시험. 이 컴퓨터가 맥이 아니어도 sys.platform을 바꿔 맥에서 고르는 명령·경로를 확인한다."""
 import importlib
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -88,3 +89,26 @@ def test_llama_server_on_mac_comes_from_path_and_uses_metal(monkeypatch, tmp_pat
     args, kw = started[0]
     assert args[0] == "/opt/homebrew/bin/llama-server" and "--device" not in args and "creationflags" not in kw
     assert args[args.index("-ngl") + 1] == "99"
+
+
+def test_mac_sim_turns_off_eye_camera_stream(tmp_path):
+    """맥 시뮬레이터 실행기는 눈 카메라 송출만 끄고, 인자는 그대로 데몬에 넘긴다(가짜 reachy_mini로 확인)."""
+    files = {
+        "reachy_mini/daemon/backend/mujoco/backend.py":
+            "class MujocoBackend:\n"
+            "    def rendering_loop(self, camera_name, port):\n"
+            "        raise SystemExit('눈 카메라 송출')\n",
+        "reachy_mini/daemon/app/main.py":
+            "import sys\n"
+            "from reachy_mini.daemon.backend.mujoco.backend import MujocoBackend\n"
+            "if __name__ == '__main__':\n"
+            "    MujocoBackend().rendering_loop('eye_camera', 5005)\n"
+            "    print(sys.argv[1:])\n",
+    }
+    for name, text in files.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text, encoding="utf-8")
+    script = Path(__file__).resolve().parent / "mac_sim.py"
+    out = subprocess.run([sys.executable, str(script), "--sim", "--no-media"], capture_output=True, text=True,
+                         env={**os.environ, "PYTHONPATH": str(tmp_path)}, check=True).stdout
+    assert out.strip() == "['--sim', '--no-media']"

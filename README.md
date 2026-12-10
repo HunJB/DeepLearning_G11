@@ -60,7 +60,7 @@ bash demo.sh demo
 - **verify**는 테스트와 샘플 음성 처리, 얼굴·자세 모델 로딩, MuJoCo 동작을 확인한다. 마지막에 `Automated checks passed`가 나오면 통과다.
 - **demo**는 샘플 자소서·공고로 면접을 실행한다. Whisper는 CPU, 로컬 Qwen은 기본 Metal, TTS는 기본적으로 macOS 한국어 음성(`say`)을 사용한다. 따로 설치한 MeloTTS가 있으면 시연에서 사용할 수 있다. 질문은 `afplay`로 재생하며, 재생이 끝난 뒤에 답변 녹음을 시작한다. 마이크와 카메라 접근을 요청하면 허용한다. Enter로 답변을 제출하고 `q` + Enter로 종료한다.
 
-Qwen을 CPU로 확인할 때는 `verify --cpu`, `demo --cpu`를 사용한다. 웹캠 없이 시작하려면 `demo --no-vision`, 카메라 번호를 지정하려면 `demo --camera 1`을 쓴다. MuJoCo를 생략하려면 세 명령에 `--no-simulation`을 붙인다. 음성을 바꾸려면 `export REACHY_MAC_VOICE="음성 이름"`을 같은 터미널에서 지정한다. 시뮬레이터는 `mjpython`으로 실행하며 오류 로그는 `Voice_Interview/runtime/simulator-macos.log`에 남는다. [Reachy Mini 시뮬레이션 안내](https://huggingface.co/docs/reachy_mini/en/SDK/quickstart)
+Qwen을 CPU로 확인할 때는 `verify --cpu`, `demo --cpu`를 사용한다. 웹캠 없이 시작하려면 `demo --no-vision`, 카메라 번호를 지정하려면 `demo --camera 1`을 쓴다. MuJoCo를 생략하려면 세 명령에 `--no-simulation`을 붙인다. 음성을 바꾸려면 `export REACHY_MAC_VOICE="음성 이름"`을 같은 터미널에서 지정한다. 시뮬레이터는 `mjpython`으로 실행하되, 면접에서 쓰지 않는 로봇 눈 카메라 영상 송출은 꺼서(`interview/mac_sim.py`) Qwen과 GPU·메모리를 다투지 않게 한다. 오류 로그는 `Voice_Interview/runtime/simulator-macos.log`에 남는다. [Reachy Mini 시뮬레이션 안내](https://huggingface.co/docs/reachy_mini/en/SDK/quickstart)
 
 실기 테스트는 위 체크리스트대로 진행한다. 현재 고정된 비전·PyTorch 배포 파일을 기준으로 이 패키지의 대상은 Apple Silicon이며, Intel Mac은 통합 설치 대상에서 제외한다.
 

@@ -120,7 +120,7 @@ start_simulator() {
     [ -z "$state" ] || fail "Port 8000 already has an unhealthy or non-simulation Reachy daemon."
     [ -x "$sim_home/bin/mjpython" ] || fail "MuJoCo is missing. Run bash demo.sh install first."
     mkdir -p "$runtime"
-    "$sim_home/bin/mjpython" -m reachy_mini.daemon.app.main --sim --no-media \
+    "$sim_home/bin/mjpython" interview/mac_sim.py --sim --no-media \
         --fastapi-host 127.0.0.1 --fastapi-port 8000 --no-preload-datasets --no-goto-sleep-on-stop \
         </dev/null >"$runtime/simulator-macos.log" 2>&1 &
     sim_pid=$!
