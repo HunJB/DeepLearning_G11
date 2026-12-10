@@ -6,6 +6,7 @@ import threading
 import time
 import types
 import wave
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -73,6 +74,7 @@ def vl(monkeypatch, tmp_path):
     mod = importlib.import_module("interview.voice_local")
     monkeypatch.setattr(mod, "ASSET_ROOT", tmp_path)
     monkeypatch.setattr(mod, "TTS_PYTHON", tmp_path / "python")
+    monkeypatch.setattr(mod, "MAC", False)
     yield mod
     for name in ("interview.voice_local", "reachy_interview.live_stt"):
         sys.modules.pop(name, None)
@@ -254,6 +256,39 @@ def test_say_falls_back_to_system_voice_and_waits(vl, monkeypatch):
     v.melo = BrokenMelo()
     v.say("안녕하세요.")
     assert engines == [vl.SYSTEM_VOICE] and sys.modules["sounddevice"].played == [((11025, 1), 22050)]
+
+
+def test_macos_plays_generated_wav_with_afplay(vl, monkeypatch):
+    played = []
+
+    def run(command, *, check):
+        assert command[0] == "/usr/bin/afplay" and check
+        path = Path(command[1])
+        with wave.open(str(path), "rb") as audio:
+            assert audio.getnframes() > 0
+        assert not FakeSd.streams
+        played.append(path)
+
+    monkeypatch.setattr(vl, "MAC", True)
+    monkeypatch.setattr(vl, "synthesize", lambda text, path, engine: write_wav(path))
+    monkeypatch.setattr(vl.subprocess, "run", run)
+    vl.LocalVoice().say("안녕하세요.")
+    assert len(played) == 1 and not played[0].exists()
+    assert not sys.modules["sounddevice"].played
+
+
+def test_macos_afplay_failure_uses_existing_playback(vl, monkeypatch):
+    logs = []
+
+    def fail_playback(command, *, check):
+        raise vl.subprocess.CalledProcessError(1, command)
+
+    monkeypatch.setattr(vl, "MAC", True)
+    monkeypatch.setattr(vl, "synthesize", lambda text, path, engine: write_wav(path))
+    monkeypatch.setattr(vl.subprocess, "run", fail_playback)
+    vl.LocalVoice(log=logs.append).say("안녕하세요.")
+    assert sys.modules["sounddevice"].played == [((11025, 1), 22050)]
+    assert any("afplay 실패" in log for log in logs)
 
 
 def test_check(vl, monkeypatch):

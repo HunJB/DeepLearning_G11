@@ -7,6 +7,7 @@
 음성 모듈과 같은 환경(Voice_Interview의 .venv)에서 돌린다.
 """
 import io
+import subprocess
 import sys
 import tempfile
 import time
@@ -26,7 +27,7 @@ if str(VOICE_SRC) not in sys.path:
 import sounddevice as sd  # noqa: E402
 from reachy_interview.live_stt import WHISPER, load_backend, transcribe  # noqa: E402
 from reachy_interview.melo_worker import MeloWorker  # noqa: E402
-from reachy_interview.settings import ASSET_ROOT, TTS_PYTHON  # noqa: E402
+from reachy_interview.settings import ASSET_ROOT, MAC, TTS_PYTHON  # noqa: E402
 from reachy_interview.tts import MELO_ENTRYPOINT, SYSTEM_VOICE, spoken_text, synthesize  # noqa: E402
 
 WHISPER_MODEL = "small"   # 음성 모듈 데모와 같은 모델
@@ -149,6 +150,13 @@ class LocalVoice:
         with tempfile.TemporaryDirectory(prefix="interview_tts_") as temp:
             path = Path(temp) / "say.wav"
             self._synthesize(text, path)
+            if MAC:
+                try:
+                    subprocess.run(["/usr/bin/afplay", str(path)], check=True)
+                except (OSError, subprocess.CalledProcessError) as exc:
+                    self.log(f"[음성] afplay 실패, 기본 재생 사용: {exc}")
+                else:
+                    return
             with wave.open(str(path), "rb") as w:
                 rate, width, ch = w.getframerate(), w.getsampwidth(), w.getnchannels()
                 data = np.frombuffer(w.readframes(w.getnframes()), dtype={1: np.uint8, 2: "<i2", 4: "<i4"}[width])
