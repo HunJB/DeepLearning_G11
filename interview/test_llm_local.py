@@ -1,4 +1,5 @@
 """llm_local.py(음성 모듈 로컬 Qwen 연결) 시험. llama.cpp 서버·검색 모델 없이 가짜 LocalLlm·Search로 돈다."""
+import json
 import sys
 import types
 
@@ -14,10 +15,11 @@ QUESTIONS = ["경험을 말해 주세요.", "지원 동기는요?", "협업은�
 class FakeLocalLlm:
     """음성 모듈 LocalLlm과 같은 메서드. 부른 내용을 남긴다."""
 
-    def __init__(self, react=None, feedback=None):
+    def __init__(self, react=None, feedback=None, replies=()):
         self.react = react or {"emotion": "흥미", "intent": "answer"}
         self.findings = feedback
-        self.calls, self.closed, self.started = [], False, False
+        self.replies = list(replies)  # 서버가 돌려줄 원문(JSON이 아닌 답 시험용). 다 쓰면 complete()의 결과를 쓴다
+        self.calls, self.bodies, self.closed, self.started = [], [], False, False
 
     def start(self):
         self.started = True
@@ -42,6 +44,16 @@ class FakeLocalLlm:
         if schema is FREE_SCHEMA:
             return {"answer": "천천히 말해 보세요.", "end": False}
         return {"answer": "공고에는 나와 있지 않아 확인이 어렵습니다."}
+
+    def request(self, suffix, body=None, timeout=3):
+        """llama.cpp 서버의 chat completions 응답 모양으로 돌려준다."""
+        self.bodies.append(body)
+        if self.replies:
+            content = self.replies.pop(0)
+        else:
+            content = json.dumps(self.complete(body["messages"], body["response_format"]["schema"], body["max_tokens"]),
+                                 ensure_ascii=False)
+        return {"choices": [{"message": {"content": content}, "finish_reason": "stop"}]}
 
 
 class FakeSearch:
@@ -117,7 +129,7 @@ def test_safe_llm_falls_back_on_bad_label():
 def test_outfit_check_is_skipped():
     logs = []
     q, _, _ = make()
-    assert SafeLLM(q, log=logs.append).check_outfit(b"jpeg") is None  # 통합 흐름이 "복장은 확인하지 못했습니다"로 넘어간다
+    assert SafeLLM(q, log=logs.append).check_outfit(b"jpeg") is None  # 불려도 실패로 알린다(통합 흐름은 sees_images를 보고 먼저 건너뛴다)
     assert "사진을 볼 수 없어" in logs[0]
 
 
@@ -136,10 +148,21 @@ def test_feedback_combines_content_and_measured_items():
     r = SafeLLM(q).feedback(report(front=0.5, posture=20.0))
     texts = [i["text"] for i in r["items"]]
     assert [i["tone"] for i in r["items"]] == ["praise", "concern", "concern", "concern", "concern"]
-    assert texts[0] == "잘한 점은 1번 답변의 ‘답변 1’ 부분이에요. 구체적이에요."
+    assert texts[:2] == ["잘한 점은 1번 답변이에요. 구체적이에요.", "보완할 점은 2번 답변이에요. 예를 더해 보세요."]
     assert "군말이 2번" in texts[2] and "50%" in texts[3] and "20초" in texts[4]
     assert llm.calls[0] == ("feedback", [("Q1", "답변 1"), ("Q2", "답변 2")])  # 답변 번호 = 음성 모듈 turn 번호
     assert "분당 약 300음절" in r["report"]
+    assert "(근거) 잘한 점: 1번 답변의 ‘답변 1’" in r["report"]  # 발췌문은 읽지 않고 리포트에만 남긴다
+    assert "(근거) 보완할 점: 2번 답변의 ‘답변 2’" in r["report"]
+
+
+def test_feedback_does_not_praise_and_criticize_the_same_quote():
+    quote = "91%의 정확도를 달성했습니다"
+    q, _, _ = make(feedback=[(2, quote, "지표가 구체적이에요."), (2, quote, "사용자 경험과 이어 보세요.")])
+    texts = [i["text"] for i in SafeLLM(q).feedback(report(fillers=(0, 0)))["items"]]
+    assert texts[:2] == ["잘한 점은 2번 답변이에요. 지표가 구체적이에요.",
+                         "다만 같은 답변에서 보완하면 좋을 점도 있어요. 사용자 경험과 이어 보세요."]
+    assert not any(quote in t for t in texts)
 
 
 def test_feedback_without_content_still_gives_measured_items():
@@ -163,6 +186,37 @@ def test_candidate_and_free_answers():
     data = llm.calls[-1][1][1]["content"]
     assert "좋았어요." in data and "Q1" in data
     assert q.free_answer(Recording(1.0, transcript=""), context()) == {"answer": "네, 알겠습니다.", "end": True}
+
+
+def test_non_json_reply_is_logged_and_retried_warmer():
+    """온도 0에서 같은 요청은 같은 답을 내므로, 다시 받을 때는 온도를 올린다. 받은 글은 원인 확인용으로 로그에 남긴다."""
+    logs = []
+    llm = FakeLocalLlm(replies=[""])
+    q = QwenLLM(llm=llm, search=FakeSearch(), log=logs.append)
+    assert q.answer_candidate(Recording(5.0, transcript="연봉은요?"), context()).startswith("공고에는")
+    assert [b["temperature"] for b in llm.bodies] == [0, 0.3]
+    assert "JSON이 아닌 응답(온도 0, 끝난 이유 stop): ''" in logs[0]
+
+
+def test_last_question_fallback_fits_a_closing_remark():
+    """마지막 질문에 포부를 말했는데 LLM이 실패하면, 질문을 전제한 대체 문구를 쓰지 않는다."""
+    llm = FakeLocalLlm(replies=[""] * 8)  # 두 번 부르고, 부를 때마다 SafeLLM 재시도 1회·온도 재시도 1회
+    safe = SafeLLM(QwenLLM(llm=llm, search=FakeSearch(), log=lambda m: None), log=lambda m: None)
+    remark = safe.answer_candidate(Recording(5.0, transcript="뽑아주신다면 열심히 하겠습니다"), context())
+    question = safe.answer_candidate(Recording(5.0, transcript="입사하면 어떤 일을 하게 되나요"), context())
+    assert remark == "말씀 감사합니다. 좋은 결과 있으시길 바랍니다."
+    assert question.startswith("좋은 질문 감사합니다")
+
+
+def test_prompts_cover_closing_remarks_and_when_to_end():
+    from interview.llm_local import CANDIDATE_SYSTEM, FREE_SYSTEM
+    assert "포부" in CANDIDATE_SYSTEM
+    assert "end를 false" in FREE_SYSTEM
+
+
+def test_qwen_cannot_see_images():
+    q, _, _ = make()
+    assert SafeLLM(q).sees_images is False
 
 
 def test_registered_as_qwen(monkeypatch):
@@ -193,5 +247,5 @@ def test_full_interview_with_qwen(tmp_path):
     iv.run()
     assert iv.questions == ["질문1?", "질문2?", "질문3?"] and iv.report_path is not None
     assert [a["kind"] for a in iv.answers] == ["main", "follow_up"] * 3
-    assert "잘한 점은 1번 답변의 ‘프로젝트’" in iv.report_path.read_text(encoding="utf-8")
+    assert "잘한 점: 1번 답변의 ‘프로젝트’" in iv.report_path.read_text(encoding="utf-8")
     assert llm.closed
