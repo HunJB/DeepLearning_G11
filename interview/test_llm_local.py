@@ -6,7 +6,7 @@ import types
 import pytest
 
 from interview.llm import SafeLLM, create_llm
-from interview.llm_local import QUESTION_SCHEMA, QUESTION_TOPICS, REACT_SCHEMA, QwenLLM
+from interview.llm_local import FEEDBACK_SCHEMA, QUESTION_SCHEMA, QUESTION_TOPICS, REACT_SCHEMA, QwenLLM
 from interview.voice import Recording
 
 QUESTIONS = ["경험을 말해 주세요.", "지원 동기는요?", "협업은요?"]
@@ -31,18 +31,16 @@ class FakeLocalLlm:
         self.calls.append(("question", previous, answer, list(passages), list(history)))
         return f"질문{len([c for c in self.calls if c[0] == 'question'])}?"
 
-    def feedback(self, answers):
-        self.calls.append(("feedback", list(answers)))
-        if self.findings is None:
-            raise ValueError("피드백의 인용문을 답변에서 확인할 수 없습니다.")
-        return self.findings
-
     def complete(self, messages, schema, max_tokens):
         self.calls.append(("complete", messages, schema))
         if schema is REACT_SCHEMA:
             return self.react
         if schema is QUESTION_SCHEMA:
             return {"question": QUESTIONS[len(question_requests(self)) - 1]}
+        if schema is FEEDBACK_SCHEMA:
+            if self.findings is None:
+                raise TimeoutError("서버가 답하지 않음")
+            return finding_reply(self.findings)
         return {"answer": "공고에는 나와 있지 않아 확인이 어렵습니다."}
 
     def request(self, suffix, body=None, timeout=3):
@@ -80,6 +78,12 @@ def test_check_starts_server_and_close_stops_it():
     assert q.check() is None and llm.started and search.queries  # 검색 모델도 미리 불러 둔다
     SafeLLM(q).close()
     assert llm.closed
+
+
+def finding_reply(findings):
+    """[(답변 번호, 발췌문, 설명)] 잘한 점·보완할 점을 피드백 스키마 모양으로."""
+    return {key: {"turn": n, "quote": quote, "comment": comment}
+            for key, (n, quote, comment) in zip(("strength", "improvement"), findings)}
 
 
 def question_requests(llm):
@@ -176,38 +180,76 @@ def test_feedback_combines_content_and_measured_items():
     assert [i["tone"] for i in r["items"]] == ["praise", "concern", "concern", "concern", "concern"]
     assert texts[:2] == ["잘한 점은 1번 답변이에요. 구체적이에요.", "보완할 점은 2번 답변이에요. 예를 더해 보세요."]
     assert "군말이 2번" in texts[2] and "50%" in texts[3] and "20초" in texts[4]
-    assert llm.calls[0] == ("feedback", [("Q1", "답변 1"), ("Q2", "답변 2")])  # 답변 번호 = 음성 모듈 turn 번호
+    sent = json.loads(llm.bodies[0]["messages"][1]["content"])
+    assert [(t["turn"], t["question"], t["excerpts"]) for t in sent] == [(1, "Q1", ["답변 1"]), (2, "Q2", ["답변 2"])]
+    assert llm.bodies[0]["max_tokens"] == 768  # 한국어 발췌문·설명 둘이 384토큰을 넘어 JSON이 잘렸다(5차 시연)
     assert "분당 약 300음절" in r["report"]
     assert "(근거) 잘한 점: 1번 답변의 ‘답변 1’" in r["report"]  # 발췌문은 읽지 않고 리포트에만 남긴다
     assert "(근거) 보완할 점: 2번 답변의 ‘답변 2’" in r["report"]
 
 
 def test_feedback_quote_without_fillers_is_accepted():
-    """4차 시연: 받아쓰기에 군말이 있고 Qwen은 군말을 빼고 인용해 음성 모듈의 확인에서 피드백 전체가 버려졌다."""
-    from reachy_interview.llm import LocalLlm  # 발췌문 확인은 음성 모듈의 실제 코드로 한다
-
-    class Qwen(LocalLlm):
-        def complete(self, messages, schema, max_tokens):
-            finding = {"turn": 1, "quote": "저는 프로젝트에서 데이터를 정리하는 일을 맡았습니다", "comment": "역할이 분명해요."}
-            return {"strength": finding, "improvement": dict(finding, comment="결과를 더해 보세요.")}
-
+    """4차 시연: 받아쓰기에 군말이 있고 Qwen은 군말을 빼고 인용해 발췌문 확인에서 피드백 전체가 버려졌다."""
+    quote = "저는 프로젝트에서 데이터를 정리하는 일을 맡았습니다"
+    q, llm, _ = make(feedback=[(1, quote, "역할이 분명해요."), (1, quote, "결과를 더해 보세요.")])
     rep = report(fillers=(4,))
     rep["answers"][0]["transcript"] = "음, 저는 어, 그 프로젝트에서 음… 데이터를 어, 정리하는 일을 맡았습니다."
-    r = SafeLLM(QwenLLM(llm=Qwen(), search=FakeSearch(), log=print)).feedback(rep)
+    r = SafeLLM(q).feedback(rep)
     assert r["items"][0]["text"] == "잘한 점은 1번 답변이에요. 역할이 분명해요."
+    assert json.loads(llm.bodies[0]["messages"][1]["content"])[0]["excerpts"] == [quote + "."]  # 군말을 빼고 넘긴다
+    assert f"(근거) 잘한 점: 1번 답변의 ‘{quote}’" in r["report"]
+
+
+def test_feedback_quote_ignores_spacing_and_punctuation():
+    q, _, _ = make(feedback=[(1, "지연을30% 줄였습니다", "수치가 분명해요."), (2, "협업 과정", "예를 더해 보세요.")])
+    rep = report()
+    rep["answers"][0]["transcript"] = "그래서 지연을 30%, 줄였습니다."
+    r = SafeLLM(q).feedback(rep)
+    assert "(근거) 잘한 점: 1번 답변의 ‘지연을30% 줄였습니다’" in r["report"]
+
+
+def test_feedback_keeps_comment_when_quote_is_not_found():
+    """발췌문을 답변에서 못 찾으면 근거 줄만 빼고 설명은 말한다(발췌문은 원래 소리로 읽지 않는다)."""
+    logs = []
+    q, _, _ = make(feedback=[(1, "없는 구절", "구체적이에요."), (2, "답변 2", "예를 더해 보세요.")])
+    q.log = logs.append
+    r = SafeLLM(q).feedback(report())
+    assert [i["text"] for i in r["items"][:2]] == ["잘한 점은 1번 답변이에요. 구체적이에요.",
+                                                   "보완할 점은 2번 답변이에요. 예를 더해 보세요."]
+    assert "(근거) 잘한 점" not in r["report"] and "(근거) 보완할 점: 2번 답변의 ‘답변 2’" in r["report"]
+    assert "근거 줄만 뺍니다: 없는 구절" in logs[0]
+
+
+def test_feedback_with_wrong_turn_is_dropped():
+    q, _, _ = make(feedback=[(5, "답변 1", "구체적이에요."), (2, "답변 2", "예를 더해 보세요.")])
+    texts = [i["text"] for i in SafeLLM(q).feedback(report(fillers=(0, 0)))["items"]]
+    assert not any("번 답변이에요" in t for t in texts)
+
+
+def test_cut_off_feedback_is_asked_again():
+    """5차 시연: 피드백 JSON이 출력 한도에서 잘렸다. 한도를 늘리고 발췌문 길이를 묶고, 잘리면 한 번 더 받는다."""
+    good = json.dumps(finding_reply([(1, "답변 1", "구체적이에요."), (2, "답변 2", "예를 더해 보세요.")]),
+                      ensure_ascii=False)
+    q, llm, _ = make(replies=['{"strength": {"turn": 1, "quote": "답변', good])
+    r = SafeLLM(q).feedback(report())
+    assert r["items"][0]["text"] == "잘한 점은 1번 답변이에요. 구체적이에요."
+    assert [b["temperature"] for b in llm.bodies] == [0, 0.3]
+    assert FEEDBACK_SCHEMA["properties"]["strength"]["properties"]["quote"]["maxLength"] == 40
 
 
 def test_feedback_does_not_praise_and_criticize_the_same_quote():
     quote = "91%의 정확도를 달성했습니다"
     q, _, _ = make(feedback=[(2, quote, "지표가 구체적이에요."), (2, quote, "사용자 경험과 이어 보세요.")])
-    texts = [i["text"] for i in SafeLLM(q).feedback(report(fillers=(0, 0)))["items"]]
+    rep = report(fillers=(0, 0))
+    rep["answers"][1]["transcript"] = f"모델을 바꿔 {quote}."
+    texts = [i["text"] for i in SafeLLM(q).feedback(rep)["items"]]
     assert texts[:2] == ["잘한 점은 2번 답변이에요. 지표가 구체적이에요.",
                          "다만 같은 답변에서 보완하면 좋을 점도 있어요. 사용자 경험과 이어 보세요."]
     assert not any(quote in t for t in texts)
 
 
 def test_feedback_without_content_still_gives_measured_items():
-    q, _, _ = make(feedback=None)                      # 인용문 확인 실패
+    q, _, _ = make(feedback=None)                      # 내용 피드백 요청 실패
     r = SafeLLM(q).feedback(report(fillers=(0, 0)))
     assert [i["text"] for i in r["items"]] == ["답변하는 동안 정면을 본 비율은 90%였어요. 시선 처리가 안정적이었어요.",
                                                "자세는 끝까지 바르게 유지하셨어요."]
@@ -282,3 +324,48 @@ def test_full_interview_with_qwen(tmp_path):
     assert [a["kind"] for a in iv.answers] == ["main", "follow_up"] * 3
     assert "잘한 점: 1번 답변의 ‘프로젝트’" in iv.report_path.read_text(encoding="utf-8")
     assert llm.closed
+
+
+HANJA = "사람과 AI가 상호작용할 때 가장 중요한 요소를 하나举해주시고, 실제 프로젝트에 어떻게 적용했는지 설명해 주세요."
+
+
+def test_question_with_hanja_is_made_again():
+    """5차 시연: 온도 0이라 첫 질문에 매번 같은 한자가 섞였다. 그 질문을 알려 한 번 다시 만들게 한다."""
+    fixed = "사람과 AI가 상호작용할 때 가장 중요한 요소를 하나 예로 들어 설명해 주세요."
+    q, llm, _ = make(replies=[json.dumps({"question": t}, ensure_ascii=False) for t in [HANJA, fixed] + QUESTIONS[1:]])
+    assert q.generate_questions("자소서", "공고", 3) == [fixed] + QUESTIONS[1:]
+    sent = question_requests(llm)
+    assert "not_korean" not in sent[0] and sent[1]["not_korean"] == HANJA
+
+
+def test_question_with_hanja_twice_becomes_the_topic_question():
+    """그래도 한자가 섞이면 공통 기본 질문(자기소개)이 아니라 그 주제의 기본 질문을 쓴다."""
+    q, _, _ = make(replies=[json.dumps({"question": t}, ensure_ascii=False) for t in [HANJA, HANJA] + QUESTIONS[1:]])
+    assert SafeLLM(q).generate_questions("자소서", "공고", 3) == [QUESTION_TOPICS[0][1]] + QUESTIONS[1:]
+
+
+OFF_TOPIC = "저는 주말마다 등산을 하는데 산 정상에서 먹는 김밥이 정말 맛있습니다."
+
+
+def test_skip_without_skip_words_is_an_off_topic_answer():
+    """5차 시연: 일부러 어긋난 답을 skip으로 분류해 의아 반응·꼬리질문이 빠졌다. 넘어가자는 말이 없으면 답변으로 본다."""
+    logs = []
+    q, _, _ = make(react={"emotion": "중립", "intent": "skip"})
+    q.log = logs.append
+    a = SafeLLM(q).analyze_answer(QUESTIONS[2], Recording(20.0, transcript=OFF_TOPIC), context())
+    assert a["intent"] == "answer" and a["emotion"] == "의아" and a["follow_up"]
+    assert "답변으로 봅니다" in logs[0]
+
+
+def test_real_skip_and_repeat_are_kept():
+    for intent, text in [("skip", "잘 모르겠습니다. 넘어갈게요."), ("repeat", "죄송한데 질문을 다시 말씀해 주시겠어요?")]:
+        q, _, _ = make(react={"emotion": "중립", "intent": intent})
+        a = SafeLLM(q).analyze_answer(QUESTIONS[0], Recording(5.0, transcript=text), context())
+        assert a["intent"] == intent and a["emotion"] == "중립" and not a["follow_up"]
+
+
+def test_repeat_without_asking_again_is_an_answer():
+    q, _, _ = make(react={"emotion": "흥미", "intent": "repeat"})
+    a = SafeLLM(q).analyze_answer(QUESTIONS[0], Recording(20.0, transcript="지연 시간을 10초에서 3초로 줄였습니다."),
+                                  context())
+    assert a["intent"] == "answer" and a["emotion"] == "흥미"
